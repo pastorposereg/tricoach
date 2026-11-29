@@ -415,10 +415,13 @@ def chat_planned_workout(event_id: str, payload: ChatRequest):
 
 
 @app.get("/api/activity/{activity_id}")
-def get_activity_analysis(activity_id: str):
-    """Returns activity details, decoupling calculation, and AI Coach evaluation."""
+def get_activity_analysis(
+    activity_id: str,
+    refresh_ai: bool = Query(False, description="Force fresh 1 Hz & season-phase AI Coach regeneration"),
+):
+    """Returns activity details, 1 Hz telemetry profile, decoupling calculation, and deep AI Coach evaluation."""
     try:
-        return dm.get_activity_detail(activity_id)
+        return dm.get_activity_detail(activity_id, force_refresh_ai=refresh_ai)
     except Exception as e:
         logger.error(f"Error getting activity {activity_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))

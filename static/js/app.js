@@ -925,7 +925,7 @@ async function openActivityModal(activityId) {
         metric_name: foundAct.sport_type === 'cycling' ? 'Pw:HR' : 'Pa:HR'
       },
       coach_analysis: {
-        content: `### 1. Calidad del Estímulo (Carga Rápida)\nSesión **${foundAct.name}** (${durMins} min) detectada. Mostrando vista previa inmediata mientras se completan las métricas avanzadas en segundo plano...`
+        content: ''
       },
       _isLoading: true
     };
@@ -956,6 +956,38 @@ async function openActivityModal(activityId) {
     }
   }
 }
+
+async function regenerateActivityAnalysis(activityId) {
+  const btn = document.getElementById('btn-regen-ai-analysis');
+  const body = document.getElementById('coach-analysis-body');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<svg class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg><span>Analizando...</span>`;
+  }
+  if (body) {
+    body.innerHTML = `
+      <div class="flex items-center gap-2.5 py-4 text-purple-800 text-xs">
+        <svg class="w-4 h-4 animate-spin text-purple-600 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+        <span>Regenerando análisis forense segundo a segundo (1 Hz) y periodo de temporada con Gemini 3 Flash...</span>
+      </div>
+    `;
+  }
+  try {
+    const res = await fetch(`/api/activity/${activityId}?refresh_ai=true`);
+    if (res.ok) {
+      const data = await res.json();
+      if (!state.activityDetailCache) state.activityDetailCache = {};
+      state.activityDetailCache[activityId] = data;
+      const modal = document.getElementById('activity-modal');
+      if (modal && !modal.classList.contains('hidden')) {
+        renderActivityModalContent(data);
+      }
+    }
+  } catch (err) {
+    console.error('Error regenerating AI analysis:', err);
+  }
+}
+window.regenerateActivityAnalysis = regenerateActivityAnalysis;
 
 // ==========================================
 // Device Laps & Timeline Visualization Helpers
@@ -1674,20 +1706,50 @@ function renderActivityModalContent(data) {
     ${renderProportionalLapsSection(act)}
 
     <!-- Expert Coach AI Evaluation Report -->
-    <div class="p-5 rounded-xl bg-purple-50/70 border border-purple-200 shadow-xs mb-6 text-slate-800">
-      <div class="flex items-center gap-2 mb-3">
-        <div class="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold text-sm">
-          ⚡
+    ${(() => {
+      const spCtx = data.season_phase || act.season_phase || {};
+      const phaseLabel = coach.phase_name || spCtx.phase_name || '';
+      const isGemini = coach.source === 'gemini_ai';
+      const has1Hz = Boolean(coach.analyzed_1hz || (act.stream_profile && act.stream_profile.samples_1hz));
+      const samples1Hz = act.stream_profile && act.stream_profile.samples_1hz ? act.stream_profile.samples_1hz : 0;
+      const subtitleParts = [];
+      if (phaseLabel) subtitleParts.push(`Periodo: ${phaseLabel}`);
+      if (has1Hz) subtitleParts.push(`Telemetría 1 Hz (${samples1Hz} s)`);
+      subtitleParts.push(isGemini ? 'Gemini 3 Flash' : 'Motor Experto Fisiología');
+      return `
+        <div class="p-5 rounded-xl bg-purple-50/70 border border-purple-200 shadow-xs mb-6 text-slate-800">
+          <div class="flex items-start sm:items-center justify-between gap-2 mb-3 pb-2.5 border-b border-purple-200/70 flex-wrap">
+            <div class="flex items-center gap-2.5">
+              <div class="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold text-sm shrink-0">
+                ⚡
+              </div>
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">Análisis del Entrenador Experto en Triatlón</h3>
+                <div class="flex items-center flex-wrap gap-1.5 mt-0.5">
+                  ${phaseLabel ? `<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200">${phaseLabel}</span>` : ''}
+                  <span class="text-[11px] text-purple-700">${subtitleParts.filter(p => !p.startsWith('Periodo:')).join(' • ')}</span>
+                </div>
+              </div>
+            </div>
+            ${!data._isLoading ? `
+              <button type="button" id="btn-regen-ai-analysis" onclick="regenerateActivityAnalysis('${act.activity_id}')" title="Regenerar análisis IA con telemetría 1 Hz y notas actuales"
+                class="px-2.5 py-1 rounded-lg bg-white hover:bg-purple-100/70 text-purple-700 border border-purple-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-2xs shrink-0">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                <span>Regenerar</span>
+              </button>
+            ` : ''}
+          </div>
+          <div id="coach-analysis-body" class="prose prose-sm max-w-none text-slate-700 text-xs leading-relaxed space-y-2.5">
+            ${data._isLoading ? `
+              <div class="flex items-center gap-2.5 py-3 text-purple-800 text-xs">
+                <svg class="w-4 h-4 animate-spin text-purple-600 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+                <span>Analizando telemetría segundo a segundo (1 Hz), laps reales y periodo de temporada en Intervals.icu con Gemini 3 Flash...</span>
+              </div>
+            ` : formatCoachReport(coach.content)}
+          </div>
         </div>
-        <div>
-          <h3 class="text-sm font-bold text-slate-900">Análisis del Entrenador Experto en Triatlón</h3>
-          <span class="text-[11px] text-purple-700">Fase de Base Aeróbica • Tolerancia Biológica y Deriva Cardíaca</span>
-        </div>
-      </div>
-      <div class="prose prose-sm max-w-none text-slate-700 text-xs leading-relaxed space-y-3">
-        ${formatCoachReport(coach.content)}
-      </div>
-    </div>
+      `;
+    })()}
 
     <!-- Interactive Activity Chatbot with Coach -->
     <div class="p-4 sm:p-5 rounded-xl bg-slate-50 border border-slate-200 shadow-xs">
@@ -4345,12 +4407,110 @@ function getSportBorderLeftClass(type) {
 
 function formatCoachReport(text) {
   if (!text) return '';
-  // Basic markdown conversion for bold and lists
-  let formatted = text
-    .replace(/^### (.*$)/gim, '<h4 class="font-bold text-slate-900 text-xs mt-3 mb-1">$1</h4>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/\n\n/g, '<br/><br/>')
-    .replace(/\n/g, '<br/>');
-  return formatted;
+
+  const escapeHtml = (str) => str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  const inlineFormat = (str) => escapeHtml(str)
+    .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-slate-100 text-slate-800 font-mono text-[11px]">$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>')
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
+
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  const htmlParts = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Markdown Table block: header line with '|', followed by separator '| --- |'
+    if (trimmed.includes('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1].trim())) {
+      const parseCells = (ln) => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const headers = parseCells(trimmed);
+      i += 2; // skip header + separator
+      const rows = [];
+      while (i < lines.length && lines[i].trim().includes('|') && !/^#{1,4}\s/.test(lines[i].trim())) {
+        rows.push(parseCells(lines[i]));
+        i++;
+      }
+      const thead = headers.map(h => `<th class="py-1.5 px-2.5 text-left font-bold text-slate-700 bg-slate-100/90 border-b border-slate-200 whitespace-nowrap">${inlineFormat(h)}</th>`).join('');
+      const tbody = rows.map(r => {
+        const tds = r.map((c, cIdx) => `<td class="py-1.5 px-2.5 border-b border-slate-100 ${cIdx === 0 ? 'font-semibold text-slate-900 whitespace-nowrap' : 'text-slate-700 font-mono text-[11px]'}">${inlineFormat(c)}</td>`).join('');
+        return `<tr class="hover:bg-slate-50/80">${tds}</tr>`;
+      }).join('');
+      htmlParts.push(
+        `<div class="overflow-x-auto my-2.5 rounded-lg border border-slate-200 bg-white shadow-2xs">` +
+        `<table class="w-full text-[11px] border-collapse"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table></div>`
+      );
+      continue;
+    }
+
+    // Headings
+    const hMatch = trimmed.match(/^(#{2,4})\s+(.*)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      const cls = lvl === 2
+        ? 'font-bold text-slate-900 text-sm mt-3.5 mb-1.5 pb-1 border-b border-purple-200/70'
+        : (lvl === 3 ? 'font-bold text-slate-900 text-xs mt-3 mb-1' : 'font-semibold text-slate-800 text-xs mt-2 mb-1');
+      htmlParts.push(`<h4 class="${cls}">${inlineFormat(hMatch[2])}</h4>`);
+      i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      htmlParts.push('<hr class="my-2 border-slate-200" />');
+      i++;
+      continue;
+    }
+
+    // Unordered list block
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push(`<li class="pl-0.5">${inlineFormat(lines[i].trim().replace(/^[-*•]\s+/, ''))}</li>`);
+        i++;
+      }
+      htmlParts.push(`<ul class="list-disc pl-4 space-y-1 my-1.5">${items.join('')}</ul>`);
+      continue;
+    }
+
+    // Ordered list block
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li class="pl-0.5">${inlineFormat(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>`);
+        i++;
+      }
+      htmlParts.push(`<ol class="list-decimal pl-4 space-y-1 my-1.5">${items.join('')}</ol>`);
+      continue;
+    }
+
+    // Regular paragraph (merge consecutive non-special lines)
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^#{2,4}\s/.test(lines[i].trim()) &&
+      !/^\s*[-*•]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !(lines[i].trim().includes('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1].trim()))
+    ) {
+      paraLines.push(inlineFormat(lines[i].trim()));
+      i++;
+    }
+    if (paraLines.length > 0) {
+      htmlParts.push(`<p class="my-1.5">${paraLines.join('<br/>')}</p>`);
+    }
+  }
+
+  return htmlParts.join('');
 }

@@ -16,7 +16,7 @@ from .config import AppConfig, load_config, HISTORICO_FILE, APP_DATA_DIR
 
 ACTIVITY_CACHE_DIR = APP_DATA_DIR / "cache" / "activities"
 ACTIVITY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-ACTIVITY_CACHE_SCHEMA_VERSION = 6
+ACTIVITY_CACHE_SCHEMA_VERSION = 7
 from .garmin_service import GarminService
 from .intervals_service import IntervalsService
 from .metrics import (
@@ -347,26 +347,33 @@ class DataManager:
             except Exception as e:
                 logger.warning(f"Error fetching Intervals intervals for {act_id_str}: {e}")
 
-        # 4b. Enrich EVERY exact Garmin device lap with second-by-second stream intra-lap decoupling & H1/H2 splits
+        # 4b. Fetch full 1 Hz second-by-second streams to:
+        #     (a) enrich EVERY exact Garmin device lap with H1/H2 & intra-lap decoupling
+        #     (b) build the complete 1 Hz forensic `stream_profile` (MMP curve, surges, quartiles, biomechanics, HRR)
         splits_list = activity_data.get("splits") or []
-        if (
-            fetch_intervals
-            and activity_data.get("icu_activity_id")
-            and splits_list
+        needs_lap_stream = bool(
+            splits_list
             and activity_data.get("sport_type") in ("cycling", "running")
             and not any(s.get("stream_enriched") for s in splits_list)
-        ):
+        )
+        needs_stream_profile = activity_data.get("stream_profile") is None
+        if fetch_intervals and activity_data.get("icu_activity_id") and (needs_lap_stream or needs_stream_profile):
             try:
-                ok_stream = self.intervals.enrich_splits_with_streams(
+                disc_th = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
+                stream_profile = self.intervals.enrich_splits_with_streams(
                     icu_id=str(activity_data["icu_activity_id"]),
                     splits=splits_list,
                     sport_type=str(activity_data.get("sport_type") or "running"),
                     icu_intervals=activity_data.get("icu_intervals"),
+                    disciplines_thresholds=disc_th,
                 )
-                if ok_stream:
+                if stream_profile:
+                    activity_data["stream_profile"] = stream_profile
+                    changed = True
+                elif needs_lap_stream:
                     changed = True
             except Exception as e:
-                logger.warning(f"Error enriching splits with streams for {act_id_str}: {e}")
+                logger.warning(f"Error enriching/analyzing streams for {act_id_str}: {e}")
 
         # 5. Attach matching planned workout context for the same day/sport (helps AI Coach recognize session intent)
         day_str = (activity_data.get("start_time") or "")[:10]
@@ -394,10 +401,20 @@ class DataManager:
             if planned_match:
                 activity_data["planned_workout_context"] = {
                     "name": planned_match.get("name", ""),
-                    "description": (planned_match.get("description") or "")[:600],
+                    "description": (planned_match.get("description") or "")[:800],
                     "planned_load": planned_match.get("planned_load"),
                 }
                 changed = True
+
+        # 5b. Attach live Intervals.icu weekly season phase context (e.g. 'Base 2 1/4', 'base 4/4') & daily notes
+        if fetch_intervals and len(day_str) == 10 and not activity_data.get("season_phase"):
+            try:
+                sp_ctx = self.intervals.get_season_phase_context(day_str)
+                if sp_ctx:
+                    activity_data["season_phase"] = sp_ctx
+                    changed = True
+            except Exception as e:
+                logger.warning(f"Error fetching season phase context for {act_id_str}: {e}")
 
         return changed
 
@@ -446,20 +463,33 @@ class DataManager:
             )
         return {}
 
-    def get_activity_detail(self, activity_id: str) -> Dict[str, Any]:
-        """Fetches full activity breakdown, calculates decoupling and triggers AI Coach review.
-        Includes fast in-memory & disk caching with automatic schema upgrade so FEc/IV,
-        Intervals.icu per-block telemetry, and coach analysis are always accurate and consistent.
+    def _get_light_pmc_context(self) -> Dict[str, Any]:
+        """Returns lightweight CTL/ATL/TSB/ACWR snapshot for AI workout evaluation without blocking."""
+        try:
+            pmc = self.get_pmc_data(range_days=14)
+            return {
+                "current_ctl": pmc.get("current_ctl"),
+                "current_atl": pmc.get("current_atl"),
+                "current_tsb": pmc.get("current_tsb"),
+                "acwr": pmc.get("acwr"),
+            }
+        except Exception:
+            return {}
+
+    def get_activity_detail(self, activity_id: str, force_refresh_ai: bool = False) -> Dict[str, Any]:
+        """Fetches full activity breakdown, 1 Hz stream forensic profile, live Intervals.icu
+        weekly season phase note, decoupling, and deep Gemini 3 Flash coach analysis.
+        Includes fast in-memory & disk caching with automatic schema upgrade.
         """
         act_id_str = str(activity_id)
 
-        # 0. Check in-memory cache
-        if act_id_str in self._activity_cache:
+        # 0. Check in-memory cache (skip if user requested fresh AI regeneration)
+        if not force_refresh_ai and act_id_str in self._activity_cache:
             cached = self._activity_cache[act_id_str]
             if cached.get("_cache_version") == ACTIVITY_CACHE_SCHEMA_VERSION:
                 return cached
 
-        # Check disk cache (upgrade cleanly if older schema or missing NP/intervals/stream lap offsets)
+        # Check disk cache (upgrade cleanly if older schema, missing 1 Hz stream/season phase, or refresh requested)
         cache_file = ACTIVITY_CACHE_DIR / f"{act_id_str}.json"
         if cache_file.exists():
             try:
@@ -473,10 +503,18 @@ class DataManager:
                     and not has_offsets
                     and not act_id_str.startswith("i")
                 )
+                ai_missing_llm = bool(
+                    self.coach.api_key
+                    and (cached.get("coach_analysis") or {}).get("source") != "gemini_ai"
+                )
                 needs_upgrade = (
-                    cached.get("_cache_version") != ACTIVITY_CACHE_SCHEMA_VERSION
+                    force_refresh_ai
+                    or cached.get("_cache_version") != ACTIVITY_CACHE_SCHEMA_VERSION
                     or (act_obj.get("sport_type") == "cycling" and act_obj.get("normalised_power") is None)
                     or act_obj.get("icu_intervals") is None
+                    or (act_obj.get("icu_activity_id") and act_obj.get("stream_profile") is None)
+                    or act_obj.get("season_phase") is None
+                    or ai_missing_llm
                     or (cached_splits and act_obj.get("sport_type") in ("cycling", "running") and not any(s.get("stream_enriched") for s in cached_splits))
                 )
                 if not needs_upgrade:
@@ -492,24 +530,36 @@ class DataManager:
                     except Exception:
                         pass
 
-                # Upgrade cached record in-place with authoritative Intervals.icu NP/TSS/intervals/streams & refreshed analysis
+                # On explicit AI refresh, also refresh season phase & daily notes live from Intervals.icu
+                if force_refresh_ai:
+                    self.intervals._season_events_cache.clear()
+                    act_obj["season_phase"] = None
+
+                # Upgrade cached record in-place with authoritative Intervals.icu NP/TSS/intervals/1Hz streams/season phase
                 self._enrich_activity_with_intervals(act_obj, fetch_intervals=True)
                 disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
                 eff = self._compute_activity_efficiency(act_obj)
                 dec = calculate_decoupling_from_splits(act_obj.get("splits", []), act_obj.get("sport_type", "running"))
-                wellness = cached.get("wellness") or self._get_day_wellness((act_obj.get("start_time") or "")[:10])
+                day_str = (act_obj.get("start_time") or "")[:10]
+                wellness = cached.get("wellness") or self._get_day_wellness(day_str)
+                season_phase = act_obj.get("season_phase") or self.intervals.get_season_phase_context(day_str)
+                act_obj["season_phase"] = season_phase
+                pmc_ctx = self._get_light_pmc_context()
                 coach_analysis = self.coach.analyze_workout(
                     workout_data=act_obj,
                     efficiency_data=eff,
                     decoupling_data=dec,
                     wellness_context=wellness,
                     disciplines_thresholds=disciplines_thresholds,
-                    use_llm=False
+                    season_phase=season_phase,
+                    pmc_context=pmc_ctx,
+                    use_llm=True,
                 )
                 cached["activity"] = act_obj
                 cached["efficiency"] = eff
                 cached["decoupling"] = dec
                 cached["wellness"] = wellness
+                cached["season_phase"] = season_phase
                 cached["coach_analysis"] = coach_analysis
                 cached["_cache_version"] = ACTIVITY_CACHE_SCHEMA_VERSION
                 self._activity_cache[act_id_str] = cached
@@ -575,18 +625,23 @@ class DataManager:
         splits = activity_data.get("splits", [])
         decoupling = calculate_decoupling_from_splits(splits, sport)
 
-        # 4. Get wellness context of that day
+        # 4. Get wellness context, season phase (Intervals.icu week note), and PMC snapshot
         day_str = (activity_data.get("start_time") or "")[:10]
         wellness = self._get_day_wellness(day_str)
+        season_phase = activity_data.get("season_phase") or self.intervals.get_season_phase_context(day_str)
+        activity_data["season_phase"] = season_phase
+        pmc_ctx = self._get_light_pmc_context()
 
-        # 5. Generate Coach AI Analysis (interval-aware physiological evaluation)
+        # 5. Generate real second-by-second Coach AI Analysis (Gemini 3 Flash)
         coach_analysis = self.coach.analyze_workout(
             workout_data=activity_data,
             efficiency_data=efficiency,
             decoupling_data=decoupling,
             wellness_context=wellness,
             disciplines_thresholds=disciplines_thresholds,
-            use_llm=False
+            season_phase=season_phase,
+            pmc_context=pmc_ctx,
+            use_llm=True,
         )
 
         result = {
@@ -595,6 +650,7 @@ class DataManager:
             "efficiency": efficiency,
             "decoupling": decoupling,
             "wellness": wellness,
+            "season_phase": season_phase,
             "coach_analysis": coach_analysis,
         }
 

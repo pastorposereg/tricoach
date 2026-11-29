@@ -157,7 +157,7 @@ class AICoachService:
                         else:
                             payload["system_instruction"] = {"parts": [{"text": system_instruction}]}
 
-                        resp = requests.post(url, json=payload, headers=headers, timeout=35)
+                        resp = requests.post(url, json=payload, headers=headers, timeout=45)
                         if resp.status_code == 200:
                             data = resp.json()
                             candidates = data.get("candidates", [])
@@ -666,8 +666,191 @@ class AICoachService:
 
         return "\n".join(lines)
 
+    def _format_season_phase_for_prompt(
+        self,
+        season_phase: Optional[Dict[str, Any]],
+        pmc_context: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Formats the live Intervals.icu weekly period note (e.g. 'Base 2 1/4', 'base 4/4'),
+        mesocycle trajectory, same-day notes, upcoming races, and PMC load state.
+        """
+        lines = ["CONTEXTO DE TEMPORADA Y PERIODIZACIÓN (leído en vivo desde notas semanales de Intervals.icu):"]
+        sp = season_phase or {}
+        phase_name = sp.get("phase_name") or "No especificado en nota semanal"
+        week_range = sp.get("week_range") or ""
+        w_in = sp.get("week_in_block")
+        w_tot = sp.get("total_weeks_in_block")
+        w_detail = ""
+        if w_in and w_tot:
+            if w_in == 1:
+                w_role = "semana de entrada / adaptación inicial del bloque"
+            elif w_in == w_tot and w_tot >= 3:
+                w_role = "semana final de asimilación / descarga / tests del mesociclo"
+            elif w_in == w_tot - 1 and w_tot >= 3:
+                w_role = "semana pico de carga del mesociclo"
+            else:
+                w_role = "semana de construcción progresiva de carga"
+            w_detail = f" (Semana {w_in} de {w_tot} del mesociclo — {w_role})"
+        lines.append(f"- **Periodo actual de esta semana**: **{phase_name}**{w_detail} [{week_range}] (fuente: {sp.get('source', 'fallback')})")
+        if sp.get("prev_week_phase") or sp.get("next_week_phase"):
+            lines.append(
+                f"- **Trayectoria del mesociclo**: Semana previa: **{sp.get('prev_week_phase') or 'N/D'}** "
+                f"→ Semana actual: **{phase_name}** → Semana siguiente: **{sp.get('next_week_phase') or 'N/D'}**"
+            )
+        if sp.get("phase_description"):
+            lines.append(f"- **Nota del periodo**: {sp['phase_description']}")
+        if sp.get("weekly_zones_note"):
+            lines.append(f"- **Objetivo semanal de zonas (nota 'Zonas' de Intervals.icu)**:\n{sp['weekly_zones_note']}")
+        if sp.get("day_notes"):
+            lines.append(
+                "- **Notas diarias registradas en Intervals.icu ese día** "
+                "(pueden referirse a esta sesión, a otra disciplina entrenada ese mismo día o a sensaciones generales; aplícalas SOLO si corresponden claramente a este deporte): "
+                + " | ".join(sp["day_notes"])
+            )
+        if sp.get("upcoming_races"):
+            races_s = ", ".join(
+                f"{r['name']} ({r['category']}, {r['date']}, en {r['weeks_until']} sem)"
+                for r in sp["upcoming_races"][:4]
+            )
+            lines.append(f"- **Competiciones objetivo próximas**: {races_s}")
+        if pmc_context:
+            lines.append(
+                f"- **Estado de Carga (PMC)**: CTL (Fitness) **{pmc_context.get('current_ctl', 'N/D')}**, "
+                f"ATL (Fatiga) **{pmc_context.get('current_atl', 'N/D')}**, "
+                f"TSB (Forma) **{pmc_context.get('current_tsb', 'N/D')}**, "
+                f"ACWR **{pmc_context.get('acwr', 'N/D')}**"
+            )
+        return "\n".join(lines)
+
+    def _format_stream_profile_for_prompt(
+        self,
+        stream_profile: Optional[Dict[str, Any]],
+        sport: str,
+    ) -> str:
+        """Formats the 1 Hz second-by-second forensic telemetry profile for Gemini so it analyzes
+        true rolling efforts, surges, chronological evolution, biomechanics, and HR recovery.
+        """
+        if not isinstance(stream_profile, dict) or not stream_profile.get("samples_1hz"):
+            return ""
+
+        lines = [
+            f"\nTELEMETRÍA FORENSE SEGUNDO A SEGUNDO (1 Hz — {stream_profile['samples_1hz']} muestras, "
+            f"{round((stream_profile.get('active_seconds') or 0)/60.0, 1)} min activos, "
+            f"{stream_profile.get('paused_seconds', 0)}s en pausa / {stream_profile.get('pause_count', 0)} pausas):"
+        ]
+
+        # 1. Best rolling efforts (MMP / Best pace windows)
+        bests = stream_profile.get("best_rolling_efforts") or []
+        if bests:
+            if sport == "cycling":
+                b_parts = [
+                    f"{b['window']}: **{b['watts']}W** ({b.get('pct_ftp', '--')}% FTP, FC {b.get('avg_hr') or '--'}bpm @ min {b['at_time']})"
+                    for b in bests
+                ]
+            elif sport == "running":
+                b_parts = [
+                    f"{b['window']}: **{b['pace']}** ({b.get('pct_threshold', '--')}% umbral, {b.get('watts') or '--'}W, FC {b.get('avg_hr') or '--'}bpm @ min {b['at_time']})"
+                    for b in bests
+                ]
+            else:
+                b_parts = [
+                    f"{b['window']}: **{b.get('pace_100m', '--')}** ({b.get('pct_css', '--')}% CSS, FC {b.get('avg_hr') or '--'}bpm @ min {b['at_time']})"
+                    for b in bests
+                ]
+            lines.append("- **Curva de Mejores Esfuerzos Continuos (ventanas rodantes 1 Hz)**:\n  " + " | ".join(b_parts))
+
+        # 2. True 1 Hz Output Zones vs HR Zones (reveals Power/Pace vs HR dissociation!)
+        oz = stream_profile.get("stream_output_zones_min") or {}
+        hz = stream_profile.get("stream_hr_zones_min") or {}
+        hhi = stream_profile.get("hr_high_intensity_min") or {}
+        if oz:
+            lines.append(f"- **Distribución 1 Hz por Potencia/Ritmo (min)**: {json.dumps(oz, ensure_ascii=False)}")
+        if hz:
+            lines.append(
+                f"- **Distribución 1 Hz por Pulso (min)**: {json.dumps(hz, ensure_ascii=False)} | "
+                f"Tiempo ≥85% LTHR: {hhi.get('gte_85pct_lthr', 0)} min, ≥90% LTHR: {hhi.get('gte_90pct_lthr', 0)} min, "
+                f"≥95% LTHR: {hhi.get('gte_95pct_lthr', 0)} min, ≥100% LTHR: {hhi.get('gte_100pct_lthr', 0)} min"
+            )
+
+        # 3. Percentiles
+        pcts = stream_profile.get("percentiles") or {}
+        if pcts:
+            lines.append(f"- **Percentiles 1 Hz reales (evitan sesgo de medias)**: {json.dumps(pcts, ensure_ascii=False)}")
+
+        # 4. Contiguous Hard Effort / Surge Detector (even un-lapped!)
+        surges = stream_profile.get("effort_surges") or {}
+        active_surges = {k: v for k, v in surges.items() if isinstance(v, dict) and v.get("count", 0) > 0}
+        if active_surges:
+            lines.append(f"- **Episodios de Esfuerzo / Picos detectados automáticamente en el stream 1 Hz (independientes del botón lap)**: {json.dumps(active_surges, ensure_ascii=False)}")
+
+        # 5. Chronological Quartiles Q1 -> Q4 + Drift
+        quarts = stream_profile.get("quartiles") or []
+        if quarts:
+            lines.append("\nEVOLUCIÓN CRONOLÓGICA POR CUARTILES (1 Hz — Q1 a Q4):")
+            if sport == "cycling":
+                lines.append("| Cuartil | Tramo | Pot. Media | Pot. Máx | FC Media | FEc | Cadencia Med | Torque Med | Resp Med |")
+                lines.append("|---|---|---|---|---|---|---|---|---|")
+                for q in quarts:
+                    lines.append(
+                        f"| {q['label']} | {q.get('time_range', '--')} | {q.get('avg_power_w') or '--'}W | "
+                        f"{q.get('max_power_w') or '--'}W | {q.get('avg_hr') or '--'} bpm | {q.get('ef') or '--'} | "
+                        f"{q.get('cadence') or '--'} rpm | {q.get('avg_torque_nm') or '--'} Nm | {q.get('respiration_rpm') or '--'} |"
+                    )
+            elif sport == "running":
+                lines.append("| Cuartil | Tramo | Ritmo | Potencia | FC Media | FEcp | Cadencia | GCT (ms) | Osc.Vert | Paso (m) | Resp |")
+                lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
+                for q in quarts:
+                    lines.append(
+                        f"| {q['label']} | {q.get('time_range', '--')} | {q.get('avg_pace') or '--'} | "
+                        f"{q.get('avg_power_w') or '--'}W | {q.get('avg_hr') or '--'} bpm | {q.get('ef') or '--'} | "
+                        f"{q.get('cadence') or '--'} spm | {q.get('gct_ms') or '--'} | {q.get('vert_osc_cm') or '--'}cm | "
+                        f"{q.get('step_len_m') or '--'}m | {q.get('respiration_rpm') or '--'} |"
+                    )
+            else:
+                lines.append("| Cuartil | Tramo | Ritmo/Salida | FC Media | EF | Cadencia | Resp |")
+                lines.append("|---|---|---|---|---|---|---|")
+                for q in quarts:
+                    out_v = q.get("avg_pace_100m") or q.get("avg_pace") or (f"{q['avg_power_w']}W" if q.get("avg_power_w") else "--")
+                    lines.append(
+                        f"| {q['label']} | {q.get('time_range', '--')} | {out_v} | "
+                        f"{q.get('avg_hr') or '--'} bpm | {q.get('ef') or '--'} | {q.get('cadence') or '--'} | {q.get('respiration_rpm') or '--'} |"
+                    )
+
+        q_drift = stream_profile.get("quartile_drift_q1_to_q4") or {}
+        if q_drift:
+            lines.append(f"- **Deriva acumulada Q1 → Q4**: {json.dumps(q_drift, ensure_ascii=False)}")
+
+        # 6. Fine 8-segment timeline ribbon (shows exact workout contour start->finish)
+        tl = stream_profile.get("timeline_segments") or []
+        if tl:
+            tl_parts = []
+            for seg in tl:
+                if sport == "cycling":
+                    ov = f"{seg.get('avg_power_w') or '--'}W"
+                elif sport == "running":
+                    ov = seg.get("avg_pace") or "--"
+                elif sport == "swimming":
+                    ov = seg.get("avg_pace_100m") or "--"
+                else:
+                    ov = "Fuerza"
+                tl_parts.append(f"[{seg.get('time_range', '')}: {ov} @ {seg.get('avg_hr') or '--'}bpm, EF={seg.get('ef') or '--'}]")
+            lines.append("- **Perfil temporal completo (8 tramos consecutivos)**: " + " → ".join(tl_parts))
+
+        # 7. Biomechanics & HRR-60s
+        bio = stream_profile.get("biomechanics") or {}
+        if bio:
+            lines.append(f"- **Biomecánica y Fisiología 1 Hz**: {json.dumps(bio, ensure_ascii=False)}")
+        hrr = stream_profile.get("hrr_60s")
+        if hrr:
+            lines.append(
+                f"- **Recuperación Cardíaca Post-Pico (HRR-60s)**: pico **{hrr['peak_hr']} bpm** @ min {hrr['at_time']} "
+                f"→ **{hrr['hr_after_60s']} bpm** a los 60s (descenso **-{hrr['drop_bpm']} bpm**)"
+            )
+
+        return "\n".join(lines)
+
     # =========================================================================
-    # AUTOMATIC WORKOUT EVALUATION (Interval & Effort Aware!)
+    # AUTOMATIC WORKOUT EVALUATION (True 1 Hz Stream + Season Phase + Gemini 3)
     # =========================================================================
     def analyze_workout(
         self,
@@ -675,48 +858,131 @@ class AICoachService:
         efficiency_data: Dict[str, Any],
         decoupling_data: Dict[str, Any],
         wellness_context: Optional[Dict[str, Any]] = None,
-        use_llm: bool = False,
+        use_llm: bool = True,
         disciplines_thresholds: Optional[Dict[str, Any]] = None,
+        season_phase: Optional[Dict[str, Any]] = None,
+        pmc_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Generates an expert coach technical evaluation that accurately reflects the REAL
-        effort of the workout (intervals, sprints, threshold blocks, tests, or aerobic base),
-        never misclassifying quality sessions or neuromuscular rides due to slow global averages.
+        """Generates a genuinely bespoke, second-by-second physiological & tactical workout
+        evaluation via Gemini 3 Flash, integrating:
+        - Complete 1 Hz stream fingerprint (MMP peaks, surges, Q1->Q4 trajectory, biomechanics, HRR)
+        - Exact unmerged Garmin device laps (with 1st/2nd half & intra-lap decoupling)
+        - Planned workout prescription compliance
+        - Live Intervals.icu weekly season phase note (e.g. 'Base 2 1/4', 'base 4/4') & PMC/SNA state.
         """
         struct = self._analyze_workout_structure(workout_data, disciplines_thresholds)
+        sp_ctx = season_phase or workout_data.get("season_phase") or {}
+        phase_name = sp_ctx.get("phase_name") or "Periodo de Base"
+        stream_profile = workout_data.get("stream_profile")
 
         if use_llm and self.api_key:
             sport = workout_data.get("sport_type", "running")
             name = workout_data.get("name", "Entrenamiento")
+            act_date = (workout_data.get("start_time") or "")[:16]
             dur_mins = round((workout_data.get("duration_seconds") or 0) / 60, 1)
-            dist_km = round((workout_data.get("distance_meters") or 0) / 1000, 2)
+            dist_val = round((workout_data.get("distance_meters") or 0) / (1 if sport == "swimming" else 1000), 2)
+            dist_unit = "m" if sport == "swimming" else "km"
+
+            season_txt = self._format_season_phase_for_prompt(sp_ctx, pmc_context)
+            stream_txt = self._format_stream_profile_for_prompt(stream_profile, sport)
             blocks_txt = self._format_blocks_for_prompt(struct)
-            prompt = f"""Realiza un análisis técnico exhaustivo de este entrenamiento:
-- Deporte: {sport.upper()} ({name})
-- Duración: {dur_mins} min ({dist_km} km) | TSS: {workout_data.get('tss')}
-- FC: Media {workout_data.get('avg_heart_rate')} bpm, Máxima {workout_data.get('max_heart_rate')} bpm
-- Eficiencia global: {json.dumps(efficiency_data, ensure_ascii=False)}
-- Desacople global: {json.dumps(decoupling_data, ensure_ascii=False)}
+
+            # Include swim 100m splits if present
+            swim_details_str = ""
+            swim_intervals = workout_data.get("swim_intervals") or []
+            if swim_intervals:
+                s_lines = ["\nDESGLOSE DE INTERVALOS DE NATACIÓN Y PARCIALES DE 100M:"]
+                for iv in swim_intervals[:20]:
+                    s_lines.append(
+                        f"- Int #{iv.get('interval_index')} ({iv.get('distance_meters')}m, {iv.get('duration_formatted')}, "
+                        f"ritmo {iv.get('pace_100m_formatted')}, FC {iv.get('avg_heart_rate')} bpm):"
+                    )
+                    for sp100 in (iv.get("splits_100m") or [])[:12]:
+                        s_lines.append(
+                            f"    * 100m #{sp100.get('split_index') or sp100.get('split_num')}: "
+                            f"{sp100.get('duration_formatted') or sp100.get('time_formatted')} ({sp100.get('pace_formatted')}), "
+                            f"FC {sp100.get('avg_heart_rate')} bpm, brazadas/25m: {sp100.get('avg_strokes_per_length')}"
+                        )
+                swim_details_str = "\n".join(s_lines)
+
+            disc = disciplines_thresholds or {}
+            bike_ftp = (disc.get("cycling") or {}).get("ftp", struct.get("ftp", 348))
+            run_tp_str = (disc.get("running") or {}).get("threshold_pace", "3:40")
+            swim_css_str = (disc.get("swimming") or {}).get("css_pace", "1:29.0")
+            lthr_v = (
+                (disc.get(sport) or {}).get("lthr")
+                or (disc.get("cycling") or {}).get("lthr")
+                or 159
+            )
+
+            if sport == "cycling":
+                thresholds_line = f"FTP Ciclismo **{bike_ftp} W** | LTHR **{lthr_v} bpm** (zonas por potencia; FEc SIEMPRE = Pmed / FC)"
+            elif sport == "running":
+                thresholds_line = (
+                    f"Umbral de Carrera **{run_tp_str}/km** | LTHR **{lthr_v} bpm** "
+                    f"(IMPORTANTE: en carrera las zonas y esfuerzos se evalúan SIEMPRE por RITMO respecto a {run_tp_str}/km; "
+                    f"la potencia de carrera en W de Garmin usa una escala propia ~350–550 W y NUNCA debe compararse con el FTP de ciclismo)"
+                )
+            elif sport == "swimming":
+                thresholds_line = f"CSS Natación **{swim_css_str}/100m** | LTHR **{lthr_v} bpm** (zonas por ritmo/100m)"
+            else:
+                thresholds_line = f"LTHR **{lthr_v} bpm** (sesión de fuerza: evalúa por ejercicios/volumen planificado y respuesta cardíaca)"
+
+            prompt = f"""Realiza un ANÁLISIS REAL, PROFUNDO Y TOTALMENTE PERSONALIZADO de esta sesión concreta de Pastor (prohibido usar frases plantilla o genéricas; cada afirmación debe salir de los datos segundo a segundo y laps exactos de ESTA sesión).
+
+DATOS GLOBALES Y UMBRALES ACTIVOS EN INTERVALS.ICU:
+- Sesión: **{name}** | Deporte: **{sport.upper()}** | Fecha: {act_date}
+- Volumen y Carga: **{dur_mins} min** | **{dist_val} {dist_unit}** | **TSS: {workout_data.get('tss')}**
+- Potencia / FC: Pmed {workout_data.get('avg_power')} W, NP {workout_data.get('normalised_power')} W, Pmáx {workout_data.get('max_power')} W | FC Media {workout_data.get('avg_heart_rate')} bpm, Máx {workout_data.get('max_heart_rate')} bpm
+- Eficiencia global (ciclismo FEc SIEMPRE por Pmed/FC): {json.dumps(efficiency_data, ensure_ascii=False)}
+- Desacople global (splits): {json.dumps(decoupling_data, ensure_ascii=False)}
+- Umbral de esta disciplina: {thresholds_line}
 - Bienestar / SNA del día: {json.dumps(wellness_context or {}, ensure_ascii=False)}
 
-{blocks_txt}
+{season_txt}
+{stream_txt}
 
-Estructura la valoración en 4 secciones claras en Markdown basadas en los BLOQUES REALES (sin dejarte engañar por medias globales si hubo calentamiento/técnica/recuperaciones o sprints):
-1. **Naturaleza Real del Estímulo y Ejecución**
-2. **Rendimiento en Bloques Principales, Eficiencia y Desacople**
-3. **Impacto Fisiológico y Respuesta del SNA**
-4. **Pautas Específicas para las Próximas 24–48 h**
+{blocks_txt}
+{swim_details_str}
+
+INSTRUCCIONES DE ESTRUCTURA Y RIGOR (responde en español, Markdown limpio SIN LaTeX):
+Escribe exactamente estas 4 secciones con profundidad real de entrenador de alto rendimiento, adaptando completamente el enfoque al tipo de sesión (ciclismo, carrera, natación o fuerza):
+
+### 1. Radiografía Real del Esfuerzo (Análisis Segundo a Segundo)
+- Analiza **qué ocurrió de verdad segundo a segundo** a lo largo de toda la sesión (sin dejarte engañar por las medias globales ni mirar solo una métrica): picos reales de la curva de mejores esfuerzos (5s–60m), episodios/bloques de intensidad detectados en el stream 1 Hz y en los laps de Garmin sin fusionar, evolución cronológica de Q1 a Q4 (¿hubo deriva cardíaca, caída mecánica, negative split, o mejora post-activación?), disociación potencia/ritmo frente a pulso, y biomecánica real (cadencia, torque, % coasting en bici; GCT, oscilación vertical, longitud de zancada, desnivel y potencia en carrera; SWOLF, DPS, parciales 100m y ratio activo/descanso en natación; estructura de ejercicios y respuesta cardíaca en fuerza).
+- Si hay prescripción planificada en Intervals.icu, evalúa el cumplimiento real (¿clavó los objetivos o se quedó corto/pasado?).
+- Incluye una tabla Markdown compacta que resuma los bloques clave o la evolución real Q1→Q4 de esta sesión.
+
+### 2. Para Qué Sirve Fisiológicamente Esta Sesión
+- Explica con precisión fisiológica **qué adaptaciones concretas** ha estimulado realmente el esfuerzo registrado hoy (biogénesis mitocondrial, densidad capilar, aclarado/shuttle de lactato, volumen sistólico/VO2máx, reclutamiento neuromuscular de fibras rápidas IIx, fuerza-resistencia a bajo torque, rigidez tendinosa y economía de carrera, técnica/eficiencia propulsiva en agua, etc.).
+- Diferencia el estímulo principal de los tramos accesorios (calentamiento, técnica, recuperaciones o vuelta a la calma).
+
+### 3. Encaje en tu Momento de la Temporada ({phase_name})
+- Evalúa de forma honesta y directa si esta sesión **está bien realizada y bien ubicada** para estar exactamente en **`{phase_name}`** (teniendo en cuenta de qué semana vienes `{sp_ctx.get('prev_week_phase') or 'N/D'}`, hacia qué semana vas `{sp_ctx.get('next_week_phase') or 'N/D'}`, tu nota semanal de zonas si existe, tus notas del día si hay alguna, tu PMC actual CTL/ATL/TSB y tu estado del SNA HRV/RHR/sueño).
+- Emite un **veredicto claro en negrita** (por ejemplo: **Veredicto: Ejecución óptima para {phase_name}**, **Bien ejecutada con matices a corregir**, o **Exceso/defecto de intensidad para esta fase**) y argumenta exactamente por qué con cifras de la sesión.
+
+### 4. Pautas Concretas y Ajustes (Próximas 24–48 h)
+- Da **3 recomendaciones muy específicas** derivadas directamente de los hallazgos del stream 1 Hz y del momento de la temporada `{phase_name}` (ejecución técnica/pacing a repetir o corregir, recuperación/nutrición ajustada al coste glucídico o neuromuscular real, y modulación de las próximas 24–48 h).
 """
             ai_reply = self._call_gemini_api(prompt)
             if ai_reply:
                 return {
                     "source": "gemini_ai",
+                    "model": "Gemini 3 Flash",
                     "content": ai_reply,
                     "summary": f"{struct['session_type_label']} — {name}",
+                    "phase_name": phase_name,
+                    "phase_source": sp_ctx.get("source", "fallback"),
+                    "analyzed_1hz": bool(stream_profile and stream_profile.get("samples_1hz")),
                 }
 
-        return self._generate_heuristic_workout_analysis(
-            workout_data, efficiency_data, decoupling_data, wellness_context, struct
+        fallback_res = self._generate_heuristic_workout_analysis(
+            workout_data, efficiency_data, decoupling_data, wellness_context, struct, season_phase=sp_ctx
         )
+        fallback_res["phase_name"] = phase_name
+        fallback_res["phase_source"] = sp_ctx.get("source", "fallback")
+        fallback_res["analyzed_1hz"] = bool(stream_profile and stream_profile.get("samples_1hz"))
+        return fallback_res
 
     def _generate_heuristic_workout_analysis(
         self,
@@ -725,6 +991,7 @@ Estructura la valoración en 4 secciones claras en Markdown basadas en los BLOQU
         decoupling: Dict[str, Any],
         wellness: Optional[Dict[str, Any]],
         struct: Optional[Dict[str, Any]] = None,
+        season_phase: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Interval-aware physiological evaluation engine: evaluates actual work blocks,
         sprints, threshold repeats, and time-in-zones rather than misleading session averages.
@@ -1049,6 +1316,18 @@ Instrucciones adicionales:
         disciplines_th = athlete_context.get("disciplines") or {}
         struct = self._analyze_workout_structure(activity_data, disciplines_th)
         blocks_report = self._format_blocks_for_prompt(struct)
+        season_report = self._format_season_phase_for_prompt(
+            activity_data.get("season_phase"),
+            {
+                "current_ctl": athlete_context.get("current_ctl"),
+                "current_atl": athlete_context.get("current_atl"),
+                "current_tsb": athlete_context.get("current_tsb"),
+                "acwr": athlete_context.get("acwr"),
+            },
+        )
+        stream_report = self._format_stream_profile_for_prompt(
+            activity_data.get("stream_profile"), sport
+        )
 
         swim_intervals = activity_data.get("swim_intervals", [])
         activity_context = {
@@ -1108,6 +1387,9 @@ Instrucciones adicionales:
 
 RESUMEN DE TELEMETRÍA DE LA SESIÓN:
 {context_str}
+
+{season_report}
+{stream_report}
 
 {blocks_report}
 {swim_details_str}
