@@ -27,9 +27,9 @@ function getOrCreateProgressionTooltip() {
     el.style.display = 'none';
     el.style.opacity = '0';
     el.style.transition = 'opacity 120ms ease';
-    el.style.maxWidth = '320px';
-    el.style.minWidth = '210px';
-    el.className = 'bg-slate-900/95 text-slate-100 border border-slate-700 rounded-xl shadow-2xl backdrop-blur-md p-3 text-xs';
+    el.style.maxWidth = '330px';
+    el.style.minWidth = '220px';
+    el.className = 'bg-white/95 text-slate-800 border border-slate-200/90 rounded-2xl shadow-[0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md p-3.5 text-xs';
     document.body.appendChild(el);
 
     // Close when clicking outside the tooltip and outside any progression chart canvas
@@ -136,18 +136,18 @@ function progressionChartExternalTooltip(context) {
   const afterBodyLines = tooltip.afterBody || [];
   const labelColors = tooltip.labelColors || [];
 
-  const titleHtml = titleLines.map(t => `<div class="font-bold text-white text-[12px] leading-snug pr-1">${t}</div>`).join('');
+  const titleHtml = titleLines.map(t => `<div class="font-bold text-slate-900 text-[12px] leading-snug pr-1 tracking-tight">${t}</div>`).join('');
 
   const bodyHtml = bodyLines.map((lines, i) => {
     const colors = labelColors[i] || {};
-    const swatchColor = colors.backgroundColor || colors.borderColor || '#38bdf8';
+    const swatchColor = colors.backgroundColor || colors.borderColor || '#0284c7';
     const borderColor = colors.borderColor || swatchColor;
     const isSolidColor = typeof swatchColor === 'string' && !swatchColor.startsWith('Canvas');
     const swatchHtml = isSolidColor
-      ? `<span class="w-2.5 h-2.5 rounded-xs shrink-0 mt-0.5 inline-block" style="background-color:${swatchColor}; border: 1px solid ${typeof borderColor === 'string' ? borderColor : swatchColor};"></span>`
+      ? `<span class="w-2.5 h-2.5 rounded-full shrink-0 mt-0.5 inline-block" style="background-color:${swatchColor}; box-shadow: 0 0 0 1px ${typeof borderColor === 'string' ? borderColor : swatchColor}33;"></span>`
       : '';
     return lines.map(line => `
-      <div class="flex items-start gap-2 text-[11px] font-mono text-slate-200 leading-snug">
+      <div class="flex items-start gap-2 text-[11px] font-mono text-slate-700 leading-snug">
         ${swatchHtml}
         <span>${line}</span>
       </div>
@@ -155,23 +155,23 @@ function progressionChartExternalTooltip(context) {
   }).join('');
 
   const afterBodyHtml = afterBodyLines.length > 0
-    ? `<div class="mt-2 pt-1.5 border-t border-slate-700/80 space-y-0.5">
-        ${afterBodyLines.map(line => `<div class="text-[11px] font-mono text-indigo-300 font-semibold">${line}</div>`).join('')}
+    ? `<div class="mt-2 pt-2 border-t border-slate-100 space-y-0.5">
+        ${afterBodyLines.map(line => `<div class="text-[11px] font-mono text-indigo-600 font-semibold">${line}</div>`).join('')}
        </div>`
     : '';
 
   tooltipEl.innerHTML = `
-    <div class="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-slate-700/80">
+    <div class="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
       <div class="min-w-0 flex-1">${titleHtml}</div>
       <button type="button"
               id="btn-close-progression-tooltip"
               aria-label="Cerrar ventana"
               title="Cerrar"
-              class="w-6 h-6 -mt-1 -mr-1 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-700/90 active:bg-slate-600 transition-colors cursor-pointer shrink-0">
+              class="w-6 h-6 -mt-1 -mr-1 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer shrink-0">
         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
-    <div class="space-y-1">
+    <div class="space-y-1.5">
       ${bodyHtml}
     </div>
     ${afterBodyHtml}
@@ -259,6 +259,7 @@ function renderPMCChart(canvasId, seriesData) {
   const ctlValues = seriesData.map(d => d.ctl);
   const atlValues = seriesData.map(d => d.atl);
   const tsbValues = seriesData.map(d => d.tsb);
+  const showNodes = seriesData.length <= 45;
 
   pmcChartInstance = new Chart(ctx, {
     type: 'line',
@@ -269,40 +270,57 @@ function renderPMCChart(canvasId, seriesData) {
           label: 'Forma / Fitness (CTL)',
           data: ctlValues,
           borderColor: '#0284c7', // TrainingPeaks Blue
-          backgroundColor: 'rgba(2, 132, 199, 0.12)',
+          backgroundColor: function(context) {
+            const chart = context.chart;
+            const { ctx: c, chartArea } = chart;
+            if (!chartArea) return 'rgba(2, 132, 199, 0.10)';
+            const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+            g.addColorStop(0, 'rgba(2, 132, 199, 0.16)');
+            g.addColorStop(1, 'rgba(2, 132, 199, 0.0)');
+            return g;
+          },
           fill: true,
-          borderWidth: 2.5,
-          pointRadius: seriesData.length > 60 ? 0 : 2,
-          pointHoverRadius: 5,
-          tension: 0.3,
+          borderWidth: 2.4,
+          pointRadius: showNodes ? 2.8 : 0,
+          pointBackgroundColor: '#0284c7',
+          pointBorderColor: '#ffffff',
+          pointBorderWidth: 1.5,
+          pointHoverRadius: 5.5,
+          pointHoverBorderWidth: 2,
+          tension: 0.35,
           yAxisID: 'y'
         },
         {
           label: 'Fatiga (ATL)',
           data: atlValues,
           borderColor: '#ec4899', // TrainingPeaks Magenta
-          backgroundColor: 'rgba(236, 72, 153, 0.05)',
+          backgroundColor: 'transparent',
           fill: false,
           borderWidth: 2,
-          pointRadius: seriesData.length > 60 ? 0 : 2,
+          pointRadius: showNodes ? 2.4 : 0,
+          pointBackgroundColor: '#ec4899',
+          pointBorderColor: '#ffffff',
+          pointBorderWidth: 1.5,
           pointHoverRadius: 5,
-          tension: 0.3,
+          pointHoverBorderWidth: 2,
+          tension: 0.35,
           yAxisID: 'y'
         },
         {
           label: 'Frescura / Balance (TSB)',
           data: tsbValues,
           borderColor: '#f59e0b', // Fallback base color
-          borderWidth: 2.5,
-          pointRadius: seriesData.length > 90 ? 0 : 2,
+          borderWidth: 2.3,
+          pointRadius: showNodes ? 3 : 0,
           pointHoverRadius: 6,
+          pointHoverBorderWidth: 2,
           pointBackgroundColor: function(context) {
             const val = context.raw;
             return getTSBZone(val).color;
           },
           pointBorderColor: '#ffffff',
           pointBorderWidth: 1.5,
-          tension: 0.25,
+          tension: 0.3,
           yAxisID: 'y1',
           segment: {
             borderColor: function(ctx) {
@@ -334,11 +352,15 @@ function renderPMCChart(canvasId, seriesData) {
       plugins: {
         legend: {
           position: 'top',
+          align: 'start',
           labels: {
             color: '#475569',
-            font: { family: 'Inter, sans-serif', size: 12, weight: 600 },
+            font: { family: 'Inter, sans-serif', size: 11, weight: 600 },
             usePointStyle: true,
-            boxWidth: 8
+            pointStyle: 'circle',
+            boxWidth: 7,
+            boxHeight: 7,
+            padding: 16
           }
         },
         tooltip: {
@@ -360,45 +382,61 @@ function renderPMCChart(canvasId, seriesData) {
       },
       scales: {
         x: {
-          grid: { color: 'rgba(0, 0, 0, 0.06)' },
+          border: { display: false },
+          grid: { display: false },
           ticks: {
-            color: '#64748b',
-            maxTicksLimit: 10,
-            font: { family: 'Inter, sans-serif', size: 11 }
+            color: '#94a3b8',
+            maxTicksLimit: 9,
+            padding: 6,
+            font: { family: 'JetBrains Mono, monospace', size: 10 }
           }
         },
         y: {
           position: 'left',
-          grid: { color: 'rgba(0, 0, 0, 0.06)' },
+          border: { display: false },
+          grid: {
+            color: 'rgba(15, 23, 42, 0.055)',
+            tickLength: 0
+          },
           title: {
             display: true,
-            text: 'Carga (CTL / ATL)',
-            color: '#475569',
-            font: { family: 'Inter, sans-serif', size: 11, weight: 600 }
+            text: 'CTL / ATL',
+            color: '#64748b',
+            font: { family: 'Inter, sans-serif', size: 10.5, weight: 600 }
           },
-          ticks: { color: '#64748b', font: { family: 'Inter, sans-serif' } }
+          ticks: {
+            color: '#94a3b8',
+            padding: 8,
+            font: { family: 'JetBrains Mono, monospace', size: 10 }
+          }
         },
         y1: {
           position: 'right',
+          border: { display: false },
           grid: {
             drawOnChartArea: true,
+            tickLength: 0,
             color: function(context) {
               if (context.tick && context.tick.value === 0) {
-                return 'rgba(100, 116, 139, 0.4)';
+                return 'rgba(148, 163, 184, 0.45)';
               }
-              return 'rgba(0, 0, 0, 0.03)';
+              return 'transparent';
             },
             lineWidth: function(context) {
-              return (context.tick && context.tick.value === 0) ? 1.5 : 1;
+              return (context.tick && context.tick.value === 0) ? 1.2 : 0;
             }
           },
           title: {
             display: true,
-            text: 'TSB (Balance)',
+            text: 'TSB',
             color: '#d97706',
-            font: { family: 'Inter, sans-serif', size: 11, weight: 600 }
+            font: { family: 'Inter, sans-serif', size: 10.5, weight: 600 }
           },
-          ticks: { color: '#d97706', font: { family: 'Inter, sans-serif' } }
+          ticks: {
+            color: '#d97706',
+            padding: 8,
+            font: { family: 'JetBrains Mono, monospace', size: 10 }
+          }
         }
       }
     }
@@ -565,9 +603,11 @@ function renderWorkoutSplitsChart(canvasId, splits, sportType) {
       label: yAxisLabel,
       data: outputValues,
       backgroundColor: barColors,
-      borderColor: barColors,
-      borderWidth: 1.5,
-      borderRadius: 4,
+      borderWidth: 0,
+      borderRadius: { topLeft: 6, topRight: 6 },
+      borderSkipped: 'bottom',
+      barPercentage: 0.78,
+      categoryPercentage: 0.85,
       yAxisID: 'y'
     }
   ];
@@ -578,29 +618,34 @@ function renderWorkoutSplitsChart(canvasId, splits, sportType) {
       data: hrValues,
       type: 'line',
       borderColor: '#ef4444',
-      backgroundColor: 'rgba(239, 68, 68, 0.1)',
-      borderWidth: 2,
-      pointRadius: 4,
-      pointHoverRadius: 6,
-      tension: 0.25,
+      backgroundColor: '#ef4444',
+      borderWidth: 2.2,
+      pointRadius: 3.5,
+      pointBorderColor: '#ffffff',
+      pointBorderWidth: 1.5,
+      pointHoverRadius: 5.5,
+      tension: 0.32,
       yAxisID: 'y1'
     });
   }
 
   const scalesConfig = {
     x: {
-      grid: { color: 'rgba(0, 0, 0, 0.05)' },
-      ticks: { color: '#64748b', font: { family: 'Inter, sans-serif', size: 10 } }
+      border: { display: false },
+      grid: { display: false },
+      ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono, monospace', size: 10 } }
     },
     y: {
       position: 'left',
+      border: { display: false },
       reverse: isRunning || isSwim,
       min: (isRunning || isSwim) ? Math.max(0, minOut - 15) : undefined,
       max: (isRunning || isSwim) ? maxOut + 15 : undefined,
-      grid: { color: 'rgba(0, 0, 0, 0.05)' },
+      grid: { color: 'rgba(15, 23, 42, 0.055)', tickLength: 0 },
       ticks: {
         color: yAxisColor,
-        font: { family: 'Inter, sans-serif', size: 10 },
+        padding: 8,
+        font: { family: 'JetBrains Mono, monospace', size: 10 },
         callback: function(val) {
           if (isCycling) return `${val} W`;
           if (isRunning) {
@@ -617,10 +662,7 @@ function renderWorkoutSplitsChart(canvasId, splits, sportType) {
         }
       },
       title: {
-        display: true,
-        text: yAxisLabel,
-        color: yAxisColor,
-        font: { family: 'Inter, sans-serif', size: 10, weight: 600 }
+        display: false
       }
     }
   };
@@ -628,19 +670,18 @@ function renderWorkoutSplitsChart(canvasId, splits, sportType) {
   if (!isSwim) {
     scalesConfig.y1 = {
       position: 'right',
+      border: { display: false },
       grid: { drawOnChartArea: false },
       ticks: {
         color: '#ef4444',
-        font: { family: 'Inter, sans-serif', size: 10 },
+        padding: 8,
+        font: { family: 'JetBrains Mono, monospace', size: 10 },
         callback: function(val) {
           return `${val} ppm`;
         }
       },
       title: {
-        display: true,
-        text: 'FC (ppm)',
-        color: '#ef4444',
-        font: { family: 'Inter, sans-serif', size: 10, weight: 600 }
+        display: false
       }
     };
   }
@@ -661,17 +702,19 @@ function renderWorkoutSplitsChart(canvasId, splits, sportType) {
       plugins: {
         legend: {
           position: 'top',
-          labels: { color: '#475569', font: { family: 'Inter, sans-serif', size: 11, weight: 600 }, usePointStyle: true, boxWidth: 6 }
+          align: 'start',
+          labels: { color: '#475569', font: { family: 'Inter, sans-serif', size: 11, weight: 600 }, usePointStyle: true, pointStyle: 'circle', boxWidth: 7 }
         },
         tooltip: {
-          backgroundColor: '#1e293b',
-          titleColor: '#ffffff',
-          bodyColor: '#e2e8f0',
-          borderColor: '#475569',
+          backgroundColor: 'rgba(255, 255, 255, 0.96)',
+          titleColor: '#0f172a',
+          bodyColor: '#334155',
+          borderColor: '#e2e8f0',
           borderWidth: 1,
-          padding: 10,
-          titleFont: { family: 'Inter, sans-serif', weight: 600 },
-          bodyFont: { family: 'Inter, sans-serif' },
+          padding: 12,
+          cornerRadius: 12,
+          titleFont: { family: 'Inter, sans-serif', weight: 700, size: 12 },
+          bodyFont: { family: 'JetBrains Mono, monospace', size: 11 },
           callbacks: {
             label: function(context) {
               if (context.dataset.yAxisID === 'y1') {
@@ -721,22 +764,24 @@ function renderWeeklyVolumeChart(canvasId, volumeData) {
         {
           label: 'Horas Planificadas',
           data: volumeData.planned,
-          backgroundColor: 'rgba(2, 132, 199, 0.25)',
-          borderColor: '#0284c7',
-          borderWidth: 2,
-          borderRadius: 6,
-          barPercentage: 0.85,
-          categoryPercentage: 0.8,
+          backgroundColor: 'rgba(56, 189, 248, 0.35)',
+          hoverBackgroundColor: 'rgba(2, 132, 199, 0.55)',
+          borderWidth: 0,
+          borderRadius: { topLeft: 7, topRight: 7 },
+          borderSkipped: 'bottom',
+          barPercentage: 0.82,
+          categoryPercentage: 0.72,
         },
         {
           label: 'Horas Reales',
           data: volumeData.actual,
-          backgroundColor: weeks.map(w => w.is_current ? 'rgba(5, 150, 105, 0.75)' : '#059669'),
-          borderColor: '#047857',
-          borderWidth: 1.5,
-          borderRadius: 6,
-          barPercentage: 0.85,
-          categoryPercentage: 0.8,
+          backgroundColor: weeks.map(w => w.is_current ? 'rgba(16, 185, 129, 0.72)' : '#059669'),
+          hoverBackgroundColor: '#047857',
+          borderWidth: 0,
+          borderRadius: { topLeft: 7, topRight: 7 },
+          borderSkipped: 'bottom',
+          barPercentage: 0.82,
+          categoryPercentage: 0.72,
         }
       ]
     },
@@ -765,12 +810,12 @@ function renderWeeklyVolumeChart(canvasId, volumeData) {
             label: function(ctx) {
               const val = ctx.parsed.y;
               if (ctx.datasetIndex === 0) {
-                return `⏱️ Planificado: ${val.toFixed(1)} h`;
+                return `Planificado: ${val.toFixed(1)} h`;
               } else {
                 const idx = ctx.dataIndex;
                 const w = weeks[idx];
                 const pct = w ? w.completion_percent : 0;
-                return `✅ Real: ${val.toFixed(1)} h (${pct}% cumplimiento)`;
+                return `Real: ${val.toFixed(1)} h (${pct}% cumplimiento)`;
               }
             }
           }
@@ -778,28 +823,29 @@ function renderWeeklyVolumeChart(canvasId, volumeData) {
       },
       scales: {
         x: {
+          border: { display: false },
           grid: { display: false },
           ticks: {
             color: '#64748b',
-            font: { family: 'Inter, sans-serif', size: 11, weight: 600 }
+            padding: 6,
+            font: { family: 'JetBrains Mono, monospace', size: 10.5, weight: 600 }
           }
         },
         y: {
           beginAtZero: true,
+          border: { display: false },
           grid: {
-            color: 'rgba(226, 232, 240, 0.8)',
-            borderDash: [3, 3]
+            color: 'rgba(15, 23, 42, 0.055)',
+            tickLength: 0
           },
           ticks: {
-            color: '#64748b',
-            font: { family: 'JetBrains Mono, monospace', size: 11 },
+            color: '#94a3b8',
+            padding: 8,
+            font: { family: 'JetBrains Mono, monospace', size: 10 },
             callback: function(v) { return v + ' h'; }
           },
           title: {
-            display: true,
-            text: 'Horas Semanales',
-            color: '#64748b',
-            font: { family: 'Inter, sans-serif', size: 11, weight: 600 }
+            display: false
           }
         }
       }
@@ -831,35 +877,34 @@ function renderHealthLoadChart(canvasId, seriesData) {
     { key: 'strength', label: 'TSS Fuerza', color: '#111827' }
   ];
 
-  // Stacked TSS Bar Datasets (Left Y-Axis)
+  // Stacked TSS Bar Datasets (Left Y-Axis — Borderless Rounded-Cap Editorial Style)
   const barDatasets = zoneDefs.map(z => ({
     type: 'bar',
     label: z.label,
     data: seriesData.map(d => (d.tss_zones && d.tss_zones[z.key]) ? d.tss_zones[z.key] : 0),
     backgroundColor: z.color,
-    borderColor: z.color,
     borderWidth: 0,
+    borderRadius: 3.5,
     stack: 'daily_tss',
     yAxisID: 'y',
     order: 3,
-    barPercentage: 0.78,
-    categoryPercentage: 0.85
+    barPercentage: 0.72,
+    categoryPercentage: 0.84
   }));
 
   // Right Y-Axis Datasets:
-  // 1. Garmin Personal Normal Range Upper & Lower (shaded very light green between them)
+  // 1. Garmin Personal Normal Range Upper & Lower (Fitbit-style soft mint shaded band)
   const hrvUpperDataset = {
     type: 'line',
     label: 'Rango Normal VFC (Máx)',
     data: seriesData.map(d => d.hrv_baseline_high),
-    borderColor: 'rgba(16, 185, 129, 0.28)',
-    backgroundColor: 'rgba(16, 185, 129, 0.14)',
-    borderWidth: 1,
-    borderDash: [3, 3],
+    borderColor: 'rgba(16, 185, 129, 0.18)',
+    backgroundColor: 'rgba(16, 185, 129, 0.11)',
+    borderWidth: 0.75,
     pointRadius: 0,
     pointHoverRadius: 0,
     fill: '+1', // Fills area down to hrvLowerDataset
-    tension: 0.25,
+    tension: 0.32,
     yAxisID: 'y1',
     order: 2
   };
@@ -868,53 +913,58 @@ function renderHealthLoadChart(canvasId, seriesData) {
     type: 'line',
     label: 'Rango Normal VFC (Mín)',
     data: seriesData.map(d => d.hrv_baseline_low),
-    borderColor: 'rgba(16, 185, 129, 0.28)',
+    borderColor: 'rgba(16, 185, 129, 0.18)',
     backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderDash: [3, 3],
+    borderWidth: 0.75,
     pointRadius: 0,
     pointHoverRadius: 0,
     fill: false,
-    tension: 0.25,
+    tension: 0.32,
     yAxisID: 'y1',
     order: 2
   };
 
-  // 2. VFC (HRV) Line in Blue
+  // 2. VFC (HRV) Line in Blue with Fitbit-style white-ringed nodes (highlighting out-of-range drops!)
   const hrvLineDataset = {
     type: 'line',
     label: 'VFC Nocturna (ms)',
     data: seriesData.map(d => d.hrv),
     borderColor: '#0284c7',
     backgroundColor: '#0284c7',
-    borderWidth: 2.4,
-    pointRadius: showPoints ? 2.5 : 0,
-    pointHoverRadius: 5,
+    borderWidth: 2.3,
+    pointRadius: showPoints ? 3 : 0,
+    pointBorderColor: '#ffffff',
+    pointBorderWidth: 1.5,
+    pointHoverRadius: 5.5,
+    pointHoverBorderWidth: 2,
     pointBackgroundColor: function(context) {
       const idx = context.dataIndex;
       const d = seriesData[idx];
       if (!d || d.hrv === null) return '#0284c7';
-      if (d.hrv < d.hrv_baseline_low) return '#f59e0b';
+      if (d.hrv < d.hrv_baseline_low) return '#ef4444';
       return '#0284c7';
     },
     spanGaps: true,
-    tension: 0.25,
+    tension: 0.32,
     yAxisID: 'y1',
     order: 1
   };
 
-  // 3. FC Reposo (RHR) Line in Red
+  // 3. FC Reposo (RHR) Line in Red with crisp white-ringed nodes
   const rhrLineDataset = {
     type: 'line',
     label: 'FC Reposo (ppm)',
     data: seriesData.map(d => d.rhr),
     borderColor: '#ef4444',
     backgroundColor: '#ef4444',
-    borderWidth: 2.2,
-    pointRadius: showPoints ? 2.2 : 0,
-    pointHoverRadius: 5,
+    borderWidth: 2.1,
+    pointRadius: showPoints ? 2.6 : 0,
+    pointBorderColor: '#ffffff',
+    pointBorderWidth: 1.5,
+    pointHoverRadius: 5.5,
+    pointHoverBorderWidth: 2,
     spanGaps: true,
-    tension: 0.25,
+    tension: 0.32,
     yAxisID: 'y1',
     order: 1
   };
@@ -990,11 +1040,13 @@ function renderHealthLoadChart(canvasId, seriesData) {
       scales: {
         x: {
           stacked: true,
-          grid: { color: 'rgba(0, 0, 0, 0.04)' },
+          border: { display: false },
+          grid: { display: false },
           ticks: {
-            color: '#475569',
+            color: '#64748b',
+            padding: 4,
             maxTicksLimit: seriesData.length <= 35 ? 35 : (seriesData.length <= 65 ? 20 : 14),
-            font: { family: 'Inter, sans-serif', size: 10, weight: 600 }
+            font: { family: 'JetBrains Mono, monospace', size: 9.5, weight: 500 }
           }
         },
         xSleep: {
@@ -1005,15 +1057,15 @@ function renderHealthLoadChart(canvasId, seriesData) {
           ticks: {
             color: function(ctx) {
               const d = seriesData[ctx.index];
-              if (!d || !d.sleep_hours) return '#94a3b8';
+              if (!d || !d.sleep_hours) return '#cbd5e1';
               if (d.sleep_hours < 6.5) return '#d97706';
-              return '#4f46e5';
+              return '#6366f1';
             },
             maxTicksLimit: seriesData.length <= 35 ? 35 : (seriesData.length <= 65 ? 20 : 14),
             font: { family: 'JetBrains Mono, monospace', size: 9.5, weight: 600 },
             callback: function(val, index) {
               const d = seriesData[index];
-              if (!d || d.sleep_hours === null || d.sleep_hours === undefined) return '-';
+              if (!d || d.sleep_hours === null || d.sleep_hours === undefined) return '–';
               return `${d.sleep_hours.toFixed(1)}h`;
             }
           },
@@ -1029,15 +1081,20 @@ function renderHealthLoadChart(canvasId, seriesData) {
           stacked: true,
           position: 'left',
           beginAtZero: true,
-          grid: { color: 'rgba(0, 0, 0, 0.05)' },
+          border: { display: false },
+          grid: {
+            color: 'rgba(15, 23, 42, 0.05)',
+            tickLength: 0
+          },
           title: {
             display: true,
-            text: 'Carga Diaria (TSS por Zonas)',
-            color: '#334155',
-            font: { family: 'Inter, sans-serif', size: 11, weight: 600 }
+            text: 'TSS Diario',
+            color: '#64748b',
+            font: { family: 'Inter, sans-serif', size: 10.5, weight: 600 }
           },
           ticks: {
-            color: '#475569',
+            color: '#94a3b8',
+            padding: 8,
             font: { family: 'JetBrains Mono, monospace', size: 10 }
           }
         },
@@ -1045,15 +1102,17 @@ function renderHealthLoadChart(canvasId, seriesData) {
           position: 'right',
           min: 25,
           suggestedMax: 145,
+          border: { display: false },
           grid: { drawOnChartArea: false },
           title: {
             display: true,
-            text: 'VFC (ms) / FC Reposo (ppm)',
+            text: 'VFC / FCR',
             color: '#0284c7',
-            font: { family: 'Inter, sans-serif', size: 11, weight: 600 }
+            font: { family: 'Inter, sans-serif', size: 10.5, weight: 600 }
           },
           ticks: {
             color: '#0284c7',
+            padding: 8,
             font: { family: 'JetBrains Mono, monospace', size: 10 }
           }
         }

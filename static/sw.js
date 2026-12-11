@@ -1,5 +1,5 @@
 // Service Worker for Triathlon App PWA (Cache-First for versioned static assets, Network-First for API/HTML)
-const CACHE_NAME = 'tricoach-v26';
+const CACHE_NAME = 'tricoach-v27';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

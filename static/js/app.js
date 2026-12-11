@@ -110,11 +110,15 @@ function setupEventListeners() {
   document.getElementById('btn-next-week')?.addEventListener('click', () => loadWeek(state.weekOffset + 1));
   document.getElementById('btn-current-week')?.addEventListener('click', () => loadWeek(0));
 
-  // Sync Button
-  document.getElementById('btn-sync')?.addEventListener('click', () => syncAllData());
+  // Sync Buttons (Desktop pill bar + Mobile bottom bar)
+  document.querySelectorAll('[data-action="sync"]').forEach(btn => {
+    btn.addEventListener('click', () => syncAllData());
+  });
 
-  // Settings Modal
-  document.getElementById('btn-open-settings')?.addEventListener('click', () => openSettingsModal());
+  // Settings Modal Buttons (Desktop pill bar + Mobile bottom bar)
+  document.querySelectorAll('[data-action="settings"]').forEach(btn => {
+    btn.addEventListener('click', () => openSettingsModal());
+  });
   document.getElementById('btn-close-settings')?.addEventListener('click', () => closeSettingsModal());
   document.getElementById('btn-save-settings')?.addEventListener('click', () => saveSettings());
   document.getElementById('btn-test-garmin')?.addEventListener('click', () => testGarmin());
@@ -125,16 +129,16 @@ function setupEventListeners() {
   document.getElementById('btn-close-activity-modal')?.addEventListener('click', () => closeActivityModal());
   document.getElementById('btn-close-planned-modal')?.addEventListener('click', () => closePlannedModal());
 
-  // PMC Range Pills (TrainingPeaks Blue)
+  // PMC Range Pills (Clean Light Capsule Style)
   document.querySelectorAll('[data-pmc-days]').forEach(pill => {
-    pill.addEventListener('click', (e) => {
+    pill.addEventListener('click', () => {
       const days = parseInt(pill.getAttribute('data-pmc-days'), 10);
       document.querySelectorAll('[data-pmc-days]').forEach(p => {
-        p.classList.remove('bg-[#0284c7]', 'text-white', 'shadow-xs');
+        p.classList.remove('bg-white', 'text-slate-900', 'font-semibold', 'shadow-sm', 'shadow-xs', 'border', 'border-slate-200/70', 'bg-[#0284c7]', 'text-white');
         p.classList.add('text-slate-600', 'hover:text-slate-900');
       });
       pill.classList.remove('text-slate-600', 'hover:text-slate-900');
-      pill.classList.add('bg-[#0284c7]', 'text-white', 'shadow-xs');
+      pill.classList.add('bg-white', 'text-slate-900', 'font-semibold', 'shadow-sm', 'border', 'border-slate-200/70');
       loadPMC(days);
     });
   });
@@ -144,11 +148,11 @@ function setupEventListeners() {
     pill.addEventListener('click', () => {
       const days = parseInt(pill.getAttribute('data-health-days'), 10);
       document.querySelectorAll('[data-health-days]').forEach(p => {
-        p.classList.remove('bg-[#0284c7]', 'text-white', 'shadow-xs');
+        p.classList.remove('bg-white', 'text-slate-900', 'font-semibold', 'shadow-sm', 'shadow-xs', 'border', 'border-slate-200/70', 'bg-[#0284c7]', 'text-white');
         p.classList.add('text-slate-600', 'hover:text-slate-900');
       });
       pill.classList.remove('text-slate-600', 'hover:text-slate-900');
-      pill.classList.add('bg-[#0284c7]', 'text-white', 'shadow-xs');
+      pill.classList.add('bg-white', 'text-slate-900', 'font-semibold', 'shadow-sm', 'border', 'border-slate-200/70');
       loadHealthLoadHistory(days);
     });
   });
@@ -194,11 +198,11 @@ function switchTab(tabId) {
       }
     } else {
       if (isTarget) {
-        btn.classList.add('text-white', 'bg-[#0284c7]', 'shadow-sm');
-        btn.classList.remove('text-slate-300', 'hover:text-white', 'text-slate-400');
+        btn.classList.add('bg-slate-900', 'text-white', 'shadow-sm');
+        btn.classList.remove('text-slate-600', 'hover:text-slate-900', 'text-slate-300', 'hover:text-white', 'text-slate-400', 'bg-[#0284c7]', 'shadow-xs');
       } else {
-        btn.classList.remove('text-white', 'bg-[#0284c7]', 'shadow-sm');
-        btn.classList.add('text-slate-300', 'hover:text-white');
+        btn.classList.remove('bg-slate-900', 'text-white', 'shadow-sm', 'shadow-xs', 'bg-[#0284c7]', 'text-slate-300', 'hover:text-white');
+        btn.classList.add('text-slate-600', 'hover:text-slate-900');
       }
     }
   });
@@ -384,10 +388,16 @@ function scheduleIdlePrefetchForWeek(weekData) {
   }, 450);
 }
 
+function setSyncSpinning(spinning) {
+  document.querySelectorAll('[data-action="sync"] svg').forEach(svg => {
+    if (spinning) svg.classList.add('animate-spin');
+    else svg.classList.remove('animate-spin');
+  });
+}
+
 async function loadWeek(offset, forceRefresh = false) {
   state.weekOffset = offset;
   const container = document.getElementById('week-days-container');
-  const syncBtn = document.getElementById('btn-sync');
 
   // 0ms SWR Instant Render: hydrate from in-memory or localStorage before network returns!
   let showedCached = false;
@@ -406,8 +416,8 @@ async function loadWeek(offset, forceRefresh = false) {
         <svg class="animate-spin h-8 w-8 text-[#0284c7] mb-3" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
         <span class="text-sm">Cargando semana y actividades...</span>
       </div>`;
-  } else if (syncBtn) {
-    syncBtn.classList.add('animate-spin');
+  } else {
+    setSyncSpinning(true);
   }
 
   try {
@@ -427,8 +437,8 @@ async function loadWeek(offset, forceRefresh = false) {
       container.innerHTML = `<div class="col-span-full py-8 text-center text-rose-400">Error al cargar la semana. Por favor recarga.</div>`;
     }
   } finally {
-    if (syncBtn && showedCached) {
-      syncBtn.classList.remove('animate-spin');
+    if (showedCached) {
+      setSyncSpinning(false);
     }
   }
 }
@@ -789,7 +799,7 @@ function renderZoneRows(zones, sportKey = '', zoneUnit = 'minutes', zoneRanges =
       const rLbl = (zoneRanges && zoneRanges[zKey]) ? zoneRanges[zKey] : '';
 
       rows += `
-        <div class="grid grid-cols-6 items-center text-xs py-1 px-1 rounded hover:bg-slate-50 font-mono" title="${zKey}${rLbl ? ` (${rLbl} /100m)` : ''}">
+        <div class="grid grid-cols-6 items-center text-xs py-1.5 px-1.5 rounded-lg hover:bg-slate-50/80 transition-colors font-mono" title="${zKey}${rLbl ? ` (${rLbl} /100m)` : ''}">
           <div class="col-span-2 flex items-center gap-1.5 text-slate-700 min-w-0">
             <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${hex};"></span>
             <span class="font-semibold shrink-0">${zKey}</span>
@@ -797,14 +807,14 @@ function renderZoneRows(zones, sportKey = '', zoneUnit = 'minutes', zoneRanges =
           </div>
           <div class="text-right text-slate-500 whitespace-nowrap">${pMeters} m</div>
           <div class="text-right whitespace-nowrap ${cMeters >= pMeters && pMeters > 0 ? 'text-emerald-600 font-bold' : 'text-slate-800'}">${cMeters} m</div>
-          <div class="col-span-2 pl-3 flex flex-col gap-0.5">
-            <!-- Planned Bar (gray) -->
-            <div class="w-full bg-slate-100 rounded h-1">
-              <div class="bg-slate-300 h-1 rounded" style="width: ${pWidth}%"></div>
+          <div class="col-span-2 pl-3 flex flex-col gap-1">
+            <!-- Planned Bar (soft neutral pill) -->
+            <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+              <div class="bg-slate-300/90 h-1.5 rounded-full transition-all" style="width: ${pWidth}%"></div>
             </div>
-            <!-- Completed Bar (colored) -->
-            <div class="w-full bg-slate-100 rounded h-1">
-              <div class="h-1 rounded" style="width: ${cWidth}%; background-color: ${hex};"></div>
+            <!-- Completed Bar (borderless rounded zone pill) -->
+            <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+              <div class="h-1.5 rounded-full transition-all" style="width: ${cWidth}%; background-color: ${hex};"></div>
             </div>
           </div>
         </div>
@@ -834,7 +844,7 @@ function renderZoneRows(zones, sportKey = '', zoneUnit = 'minutes', zoneRanges =
     const unitHint = sportKey === 'cycling' ? '' : (sportKey === 'running' ? ' /km' : '');
 
     rows += `
-      <div class="grid grid-cols-6 items-center text-xs py-1 px-1 rounded hover:bg-slate-50 font-mono" title="${zKey}${rLbl ? ` (${rLbl}${unitHint})` : ''}">
+      <div class="grid grid-cols-6 items-center text-xs py-1.5 px-1.5 rounded-lg hover:bg-slate-50/80 transition-colors font-mono" title="${zKey}${rLbl ? ` (${rLbl}${unitHint})` : ''}">
         <div class="col-span-2 flex items-center gap-1.5 text-slate-700 min-w-0">
           <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${hex};"></span>
           <span class="font-semibold shrink-0">${zKey}</span>
@@ -842,14 +852,14 @@ function renderZoneRows(zones, sportKey = '', zoneUnit = 'minutes', zoneRanges =
         </div>
         <div class="text-right text-slate-500 whitespace-nowrap">${pMin}m</div>
         <div class="text-right whitespace-nowrap ${cMin >= pMin && pMin > 0 ? 'text-emerald-600 font-bold' : 'text-slate-800'}">${cMin}m</div>
-        <div class="col-span-2 pl-3 flex flex-col gap-0.5">
-          <!-- Planned Bar (gray) -->
-          <div class="w-full bg-slate-100 rounded h-1">
-            <div class="bg-slate-300 h-1 rounded" style="width: ${pWidth}%"></div>
+        <div class="col-span-2 pl-3 flex flex-col gap-1">
+          <!-- Planned Bar (soft neutral pill) -->
+          <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div class="bg-slate-300/90 h-1.5 rounded-full transition-all" style="width: ${pWidth}%"></div>
           </div>
-          <!-- Completed Bar (colored) -->
-          <div class="w-full bg-slate-100 rounded h-1">
-            <div class="h-1 rounded" style="width: ${cWidth}%; background-color: ${hex};"></div>
+          <!-- Completed Bar (borderless rounded zone pill) -->
+          <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div class="h-1.5 rounded-full transition-all" style="width: ${cWidth}%; background-color: ${hex};"></div>
           </div>
         </div>
       </div>
@@ -1670,6 +1680,17 @@ function renderProportionalLapsSection(act) {
     return baselineY - 12 - (clamped * 114);
   }
 
+  // Helper for crisp Image-2 borderless top-rounded vertical bar path (aspect-ratio compensated for 1000x165 viewBox)
+  function buildTopRoundedBarPath(x, y, w, h, rxMax = 7.5, ryMax = 4.5) {
+    const gap = w > 6 ? 2.2 : (w > 2.8 ? 1.0 : 0);
+    const bx = x + gap / 2;
+    const bw = Math.max(1.2, w - gap);
+    const rx = Math.min(rxMax, bw / 2);
+    const ry = Math.min(ryMax, h / 2);
+    const bottom = y + h;
+    return `M ${bx.toFixed(1)},${bottom.toFixed(1)} L ${bx.toFixed(1)},${(y + ry).toFixed(1)} Q ${bx.toFixed(1)},${y.toFixed(1)} ${(bx + rx).toFixed(1)},${y.toFixed(1)} L ${(bx + bw - rx).toFixed(1)},${y.toFixed(1)} Q ${(bx + bw).toFixed(1)},${y.toFixed(1)} ${(bx + bw).toFixed(1)},${(y + ry).toFixed(1)} L ${(bx + bw).toFixed(1)},${bottom.toFixed(1)} Z`;
+  }
+
   lapBlocks.forEach((b, idx) => {
     const blockW = (b.duration / totalDuration) * plotWidth;
     const x = currentX;
@@ -1677,11 +1698,11 @@ function renderProportionalLapsSection(act) {
 
     const y = baselineY - b.heightStart;
     const h = b.heightStart;
+    const barPath = buildTopRoundedBarPath(x, y, blockW, h);
 
     stepElements.push(`
-      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1.2, blockW).toFixed(1)}" height="${h.toFixed(1)}"
-        fill="${b.color}" fill-opacity="0.9" stroke="#0f172a" stroke-width="1" rx="1.5"
-        class="transition-opacity hover:opacity-100 cursor-pointer"
+      <path d="${barPath}" fill="${b.color}" fill-opacity="0.92" stroke="none"
+        class="transition-opacity hover:opacity-100 opacity-95 cursor-pointer"
         onmouseenter="window.showWorkoutStepTip(event, ${idx})"
         onmousemove="window.moveWorkoutStepTip(event)"
         onmouseleave="window.hideWorkoutStepTip()"
@@ -1713,7 +1734,7 @@ function renderProportionalLapsSection(act) {
     const yBotHr = hrToY(minHrVal);
 
     const circlesSvg = hrPoints.map(p => `
-      <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="#ef4444" stroke="#ffffff" stroke-width="1.5"
+      <ellipse cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" rx="5.0" ry="3.0" fill="#ef4444" stroke="#ffffff" stroke-width="1.6" vector-effect="non-scaling-stroke"
         class="cursor-pointer"
         onmouseenter="window.showWorkoutStepTip(event, ${p.idx})"
         onmousemove="window.moveWorkoutStepTip(event)"
@@ -1722,15 +1743,14 @@ function renderProportionalLapsSection(act) {
     `).join('');
 
     hrOverlaySvg = `
-      <!-- Right Y-Axis for Heart Rate -->
-      <line x1="${plotWidth}" y1="10" x2="${plotWidth}" y2="${baselineY}" stroke="#fca5a5" stroke-width="1" />
-      <text x="${svgWidth - 4}" y="${yTopHr + 3}" text-anchor="end" fill="#dc2626" font-size="9" font-family="monospace" font-weight="bold">${Math.round(maxHrVal)} ppm</text>
-      <text x="${svgWidth - 4}" y="${yMidHr + 3}" text-anchor="end" fill="#ef4444" font-size="8.5" font-family="monospace">${midHrTick} ppm</text>
-      <text x="${svgWidth - 4}" y="${yBotHr + 3}" text-anchor="end" fill="#f87171" font-size="8.5" font-family="monospace">${Math.round(minHrVal)} ppm</text>
+      <!-- Right Y-Axis Labels for Heart Rate (Borderless Editorial Style) -->
+      <text x="${svgWidth - 3}" y="${yTopHr + 3}" text-anchor="end" fill="#dc2626" font-size="9" font-family="monospace" font-weight="600">${Math.round(maxHrVal)} ppm</text>
+      <text x="${svgWidth - 3}" y="${yMidHr + 3}" text-anchor="end" fill="#ef4444" font-size="8.5" font-family="monospace" opacity="0.85">${midHrTick} ppm</text>
+      <text x="${svgWidth - 3}" y="${yBotHr + 3}" text-anchor="end" fill="#f87171" font-size="8.5" font-family="monospace" opacity="0.85">${Math.round(minHrVal)} ppm</text>
 
       <!-- Heart Rate Line across Laps -->
-      <polyline fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" opacity="0.75" pointer-events="none" />
-      <polyline fill="none" stroke="#ef4444" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" pointer-events="none" />
+      <polyline fill="none" stroke="#ffffff" stroke-width="4.2" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" opacity="0.88" pointer-events="none" />
+      <polyline fill="none" stroke="#ef4444" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" pointer-events="none" />
       ${circlesSvg}
     `;
   }
@@ -1759,11 +1779,11 @@ function renderProportionalLapsSection(act) {
     if (useSwimDistance) {
       const pct = Math.round((item.meters / activeTotalMeters) * 100);
       const mVal = Math.round(item.meters);
-      return `<div style="width: ${(item.meters / activeTotalMeters * 100).toFixed(1)}%; background-color: ${item.color};" class="h-3 relative group transition-transform hover:scale-y-125" title="${item.name}: ${mVal} m (${pct}%)"></div>`;
+      return `<div style="width: ${(item.meters / activeTotalMeters * 100).toFixed(1)}%; background-color: ${item.color};" class="h-2.5 first:rounded-l-full last:rounded-r-full transition-opacity hover:opacity-85" title="${item.name}: ${mVal} m (${pct}%)"></div>`;
     }
     const pct = Math.round((item.secs / (activeTotalSecs || 1)) * 100);
     const mins = Math.round(item.secs / 60);
-    return `<div style="width: ${(item.secs / (activeTotalSecs || 1) * 100).toFixed(1)}%; background-color: ${item.color};" class="h-3 relative group transition-transform hover:scale-y-125" title="${item.name}: ${mins}m (${pct}%)"></div>`;
+    return `<div style="width: ${(item.secs / (activeTotalSecs || 1) * 100).toFixed(1)}%; background-color: ${item.color};" class="h-2.5 first:rounded-l-full last:rounded-r-full transition-opacity hover:opacity-85" title="${item.name}: ${mins}m (${pct}%)"></div>`;
   });
 
   const legendPills = sortedZones.map(item => {
@@ -1771,9 +1791,9 @@ function renderProportionalLapsSection(act) {
       const pct = Math.round((item.meters / activeTotalMeters) * 100);
       const mVal = Math.round(item.meters);
       return `
-        <div class="flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-mono shadow-2xs">
-          <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color: ${item.color};"></span>
-          <span class="font-bold text-slate-800">${item.name}</span>
+        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50/90 border border-slate-200/70 text-[11px] font-mono">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${item.color};"></span>
+          <span class="font-semibold text-slate-800">${item.name}</span>
           <span class="text-slate-500">${mVal} m <span class="text-slate-400">(${pct}%)</span></span>
         </div>
       `;
@@ -1781,9 +1801,9 @@ function renderProportionalLapsSection(act) {
     const pct = Math.round((item.secs / (activeTotalSecs || 1)) * 100);
     const mins = Math.round(item.secs / 60);
     return `
-      <div class="flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-mono shadow-2xs">
-        <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color: ${item.color};"></span>
-        <span class="font-bold text-slate-800">${item.name}</span>
+      <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50/90 border border-slate-200/70 text-[11px] font-mono">
+        <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${item.color};"></span>
+        <span class="font-semibold text-slate-800">${item.name}</span>
         <span class="text-slate-500">${mins}m <span class="text-slate-400">(${pct}%)</span></span>
       </div>
     `;
@@ -1833,70 +1853,70 @@ function renderProportionalLapsSection(act) {
   }).join('');
 
   return `
-    <div class="mb-6 p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-xs">
+    <div class="mb-6 p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       <!-- Chart Header & Metrics -->
-      <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200 flex-wrap gap-2">
-        <div class="flex items-center gap-2">
+      <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 flex-wrap gap-2">
+        <div class="flex items-center gap-2.5">
           ${getSportBadge(act.sport_type, 'md')}
           <div>
-            <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+            <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
               Estructura de Laps Realizados (${splits.length} laps)
-              <span class="text-[10px] px-2 py-0.5 rounded font-mono font-normal bg-sky-50 text-[#0284c7] border border-sky-200">Zonas &amp; Tiempo</span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-mono font-medium bg-sky-50 text-[#0284c7] border border-sky-200/70">Zonas &amp; Tiempo</span>
             </h3>
-            <p class="text-[10px] text-slate-500">Eje X proporcional al tiempo • ${isCycling ? 'Zonas por Potencia (W) + Línea de Pulso (eje Y der.)' : (isRunning ? 'Zonas por Ritmo (min/km) + Línea de Pulso (eje Y der.)' : 'Zonas por Ritmo (min/100m)')} • Pasa el cursor o pulsa en un lap para ver detalles.</p>
+            <p class="text-[11px] text-slate-400">Eje X proporcional al tiempo • ${isCycling ? 'Zonas por Potencia (W) + Línea de Pulso (eje Y der.)' : (isRunning ? 'Zonas por Ritmo (min/km) + Línea de Pulso (eje Y der.)' : 'Zonas por Ritmo (min/100m)')} • Pulsa en un lap para ver detalles.</p>
           </div>
         </div>
         <div class="flex items-center gap-2">
           ${!isSwim ? `
-            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold flex items-center gap-1">
-              <span class="w-2.5 h-0.5 bg-rose-600 inline-block"></span> Pulso (FC)
+            <span class="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200/70 font-semibold flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span> Pulso (FC)
             </span>
           ` : ''}
-          <span class="text-[10px] font-mono px-2 py-0.5 rounded border ${badgeColorClass}">
+          <span class="text-[10px] font-mono px-2.5 py-0.5 rounded-full border ${badgeColorClass}">
             Total: ${formatLapDuration(totalDuration)}
           </span>
-          <button type="button" onclick="toggleLapsTable()" id="btn-toggle-laps-table" class="text-[11px] font-mono px-2.5 py-1 rounded bg-white hover:bg-slate-100 text-[#0284c7] border border-slate-200 transition-colors shadow-2xs">
+          <button type="button" onclick="toggleLapsTable()" id="btn-toggle-laps-table" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-50 hover:bg-slate-100 text-[#0284c7] border border-slate-200/80 transition-colors">
             Ver Tabla ▾
           </button>
         </div>
       </div>
 
-      <!-- SVG Stepped Chart (Same Design as Planned Workouts + Right Y-Axis HR Line) -->
-      <div class="relative bg-white p-3 rounded-lg border border-slate-200 overflow-hidden shadow-2xs">
+      <!-- SVG Stepped Chart (Borderless Rounded-Cap Editorial Style + Right Y-Axis HR Line) -->
+      <div class="relative bg-white pt-1 pb-1 overflow-hidden">
         <svg viewBox="0 0 ${svgWidth} ${svgHeight}" class="w-full h-44 sm:h-52 overflow-visible select-none" preserveAspectRatio="none">
           <!-- Reference Grid lines -->
-          <line x1="0" y1="${threshY}" x2="${plotWidth}" y2="${threshY}" stroke="#d97706" stroke-dasharray="3,3" stroke-width="1.2" opacity="0.75" />
-          <text x="${plotWidth - 6}" y="${threshY - 4}" text-anchor="end" fill="#d97706" font-size="9" font-family="monospace" font-weight="bold" opacity="0.95">100% Umbral / ${isCycling ? 'FTP' : (isSwim ? 'CSS' : 'Ritmo')}</text>
+          <line x1="0" y1="${threshY}" x2="${plotWidth}" y2="${threshY}" stroke="#d97706" stroke-dasharray="3,4" stroke-width="1" opacity="0.55" />
+          <text x="${plotWidth - 6}" y="${threshY - 4}" text-anchor="end" fill="#d97706" font-size="8.5" font-family="monospace" font-weight="600" opacity="0.85">100% Umbral / ${isCycling ? 'FTP' : (isSwim ? 'CSS' : 'Ritmo')}</text>
 
-          <line x1="0" y1="${baselineY - 46}" x2="${plotWidth}" y2="${baselineY - 46}" stroke="#cbd5e1" stroke-dasharray="2,4" stroke-width="0.8" opacity="0.7" />
-          <text x="${plotWidth - 6}" y="${baselineY - 50}" text-anchor="end" fill="#64748b" font-size="8.5" font-family="monospace" opacity="0.8">50%</text>
+          <line x1="0" y1="${baselineY - 46}" x2="${plotWidth}" y2="${baselineY - 46}" stroke="#cbd5e1" stroke-dasharray="2,4" stroke-width="0.8" opacity="0.65" />
+          <text x="${plotWidth - 6}" y="${baselineY - 50}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="monospace">50%</text>
 
-          <!-- Baseline ground -->
-          <line x1="0" y1="${baselineY}" x2="${plotWidth}" y2="${baselineY}" stroke="#94a3b8" stroke-width="1.2" />
+          <!-- Baseline ground (clean hairline) -->
+          <line x1="0" y1="${baselineY}" x2="${plotWidth}" y2="${baselineY}" stroke="#e2e8f0" stroke-width="1" />
 
-          <!-- Time-proportional Lap Step Blocks -->
+          <!-- Time-proportional Borderless Top-Rounded Lap Blocks -->
           ${stepElements.join('')}
 
           <!-- Heart Rate Right Y-Axis & Line (Cycling & Running) -->
           ${hrOverlaySvg}
 
           <!-- Time axis labels (X-Axis) -->
-          <text x="4" y="${svgHeight - 4}" fill="#64748b" font-size="9.5" font-family="monospace">0:00</text>
-          <text x="${plotWidth * 0.25}" y="${svgHeight - 4}" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration * 0.25))}</text>
-          <text x="${plotWidth * 0.5}" y="${svgHeight - 4}" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration * 0.5))}</text>
-          <text x="${plotWidth * 0.75}" y="${svgHeight - 4}" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration * 0.75))}</text>
-          <text x="${plotWidth - 4}" y="${svgHeight - 4}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="monospace">${formatSecsToMinSec(totalDuration)} ${totalDist > 0 ? `• ${(totalDist >= 1000 && !isSwim) ? (totalDist/1000).toFixed(2)+'km' : Math.round(totalDist)+'m'}` : ''}</text>
+          <text x="4" y="${svgHeight - 4}" fill="#94a3b8" font-size="9" font-family="monospace">0:00</text>
+          <text x="${plotWidth * 0.25}" y="${svgHeight - 4}" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration * 0.25))}</text>
+          <text x="${plotWidth * 0.5}" y="${svgHeight - 4}" text-anchor="middle" fill="#64748b" font-size="9" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration * 0.5))}</text>
+          <text x="${plotWidth * 0.75}" y="${svgHeight - 4}" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration * 0.75))}</text>
+          <text x="${plotWidth - 4}" y="${svgHeight - 4}" text-anchor="end" fill="#64748b" font-size="9" font-family="monospace">${formatSecsToMinSec(totalDuration)} ${totalDist > 0 ? `• ${(totalDist >= 1000 && !isSwim) ? (totalDist/1000).toFixed(2)+'km' : Math.round(totalDist)+'m'}` : ''}</text>
         </svg>
       </div>
 
       <!-- Zone Distribution Ribbon -->
-      <div class="mt-3.5 pt-3 border-t border-slate-200">
-        <div class="flex items-center justify-between mb-1.5">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">${useSwimDistance ? 'Distribución de Distancia en Zonas Realizadas' : 'Distribución de Tiempo en Zonas Realizadas'}</span>
+      <div class="mt-3.5 pt-3 border-t border-slate-100">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${useSwimDistance ? 'Distribución de Distancia en Zonas Realizadas' : 'Distribución de Tiempo en Zonas Realizadas'}</span>
           <span class="text-[10px] font-mono text-slate-500">${useSwimDistance ? `${Math.round(activeTotalMeters)} m total` : `${formatSecsToMinSec(totalDuration)} total`}</span>
         </div>
 
-        <div class="w-full flex rounded-full overflow-hidden bg-slate-100 border border-slate-200 mb-2.5">
+        <div class="w-full flex gap-[1.5px] rounded-full overflow-hidden bg-slate-100 p-[1px] mb-2.5">
           ${ribbonSegments.join('')}
         </div>
 
@@ -3072,18 +3092,32 @@ function renderPlannedWorkoutChart(ev) {
   let currentX = 0;
   const stepElements = [];
 
+  // Helper for crisp Image-2 borderless top-rounded vertical bar path (aspect-ratio compensated for 1000x160 viewBox)
+  function buildPlannedTopRoundedBarPath(x, y, w, h, rxMax = 7.5, ryMax = 4.5) {
+    const gap = w > 6 ? 2.2 : (w > 2.8 ? 1.0 : 0);
+    const bx = x + gap / 2;
+    const bw = Math.max(1.2, w - gap);
+    const rx = Math.min(rxMax, bw / 2);
+    const ry = Math.min(ryMax, h / 2);
+    const bottom = y + h;
+    return `M ${bx.toFixed(1)},${bottom.toFixed(1)} L ${bx.toFixed(1)},${(y + ry).toFixed(1)} Q ${bx.toFixed(1)},${y.toFixed(1)} ${(bx + rx).toFixed(1)},${y.toFixed(1)} L ${(bx + bw - rx).toFixed(1)},${y.toFixed(1)} Q ${(bx + bw).toFixed(1)},${y.toFixed(1)} ${(bx + bw).toFixed(1)},${(y + ry).toFixed(1)} L ${(bx + bw).toFixed(1)},${bottom.toFixed(1)} Z`;
+  }
+
   blocks.forEach((b, idx) => {
     const blockW = (b.duration / totalDuration) * svgWidth;
     const x = currentX;
     currentX += blockW;
 
     if (b.isRamp) {
+      const gap = blockW > 6 ? 2.2 : (blockW > 2.8 ? 1.0 : 0);
+      const bx = x + gap / 2;
+      const bw = Math.max(1.2, blockW - gap);
       const y1 = baselineY - b.heightStart;
       const y2 = baselineY - b.heightEnd;
-      const pts = `${x.toFixed(1)},${baselineY} ${x.toFixed(1)},${y1.toFixed(1)} ${(x + blockW).toFixed(1)},${y2.toFixed(1)} ${(x + blockW).toFixed(1)},${baselineY}`;
+      const pts = `${bx.toFixed(1)},${baselineY} ${bx.toFixed(1)},${y1.toFixed(1)} ${(bx + bw).toFixed(1)},${y2.toFixed(1)} ${(bx + bw).toFixed(1)},${baselineY}`;
       stepElements.push(`
-        <polygon points="${pts}" fill="${b.color}" fill-opacity="0.9" stroke="#0f172a" stroke-width="1"
-          class="transition-opacity hover:opacity-100 cursor-pointer"
+        <polygon points="${pts}" fill="${b.color}" fill-opacity="0.92" stroke="none"
+          class="transition-opacity hover:opacity-100 opacity-95 cursor-pointer"
           onmouseenter="window.showWorkoutStepTip(event, ${idx})"
           onmousemove="window.moveWorkoutStepTip(event)"
           onmouseleave="window.hideWorkoutStepTip()"
@@ -3092,10 +3126,10 @@ function renderPlannedWorkoutChart(ev) {
     } else {
       const y = baselineY - b.heightStart;
       const h = b.heightStart;
+      const barPath = buildPlannedTopRoundedBarPath(x, y, blockW, h);
       stepElements.push(`
-        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, blockW).toFixed(1)}" height="${h.toFixed(1)}"
-          fill="${b.color}" fill-opacity="0.9" stroke="#0f172a" stroke-width="1" rx="1.5"
-          class="transition-opacity hover:opacity-100 cursor-pointer"
+        <path d="${barPath}" fill="${b.color}" fill-opacity="0.92" stroke="none"
+          class="transition-opacity hover:opacity-100 opacity-95 cursor-pointer"
           onmouseenter="window.showWorkoutStepTip(event, ${idx})"
           onmousemove="window.moveWorkoutStepTip(event)"
           onmouseleave="window.hideWorkoutStepTip()"
@@ -3161,12 +3195,12 @@ function renderPlannedWorkoutChart(ev) {
         const pct = Math.round((item.meters / activeTotalMeters) * 100);
         const mVal = Math.round(item.meters);
         ribbonSegments.push(`
-          <div style="width: ${(item.meters / activeTotalMeters * 100).toFixed(1)}%; background-color: ${item.color};" class="h-3 relative group transition-transform hover:scale-y-125" title="${item.name}: ${mVal} m (${pct}%)"></div>
+          <div style="width: ${(item.meters / activeTotalMeters * 100).toFixed(1)}%; background-color: ${item.color};" class="h-2.5 first:rounded-l-full last:rounded-r-full transition-opacity hover:opacity-85" title="${item.name}: ${mVal} m (${pct}%)"></div>
         `);
         legendPills.push(`
-          <div class="flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-mono shadow-2xs">
-            <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color: ${item.color};"></span>
-            <span class="font-bold text-slate-800">${item.name}</span>
+          <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50/90 border border-slate-200/70 text-[11px] font-mono">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${item.color};"></span>
+            <span class="font-semibold text-slate-800">${item.name}</span>
             <span class="text-slate-500">${mVal} m <span class="text-slate-400">(${pct}%)</span></span>
           </div>
         `);
@@ -3184,13 +3218,13 @@ function renderPlannedWorkoutChart(ev) {
       const wattsRange = (zt.minWatts && zt.maxWatts && zt.maxWatts < 9000) ? `${zt.minWatts}-${zt.maxWatts}W` : (zt.percentRange || '');
 
       ribbonSegments.push(`
-        <div style="width: ${(zt.secs / activeTotal * 100).toFixed(1)}%; background-color: ${color};" class="h-3 relative group transition-transform hover:scale-y-125" title="${name}: ${mins}m (${pct}%)"></div>
+        <div style="width: ${(zt.secs / activeTotal * 100).toFixed(1)}%; background-color: ${color};" class="h-2.5 first:rounded-l-full last:rounded-r-full transition-opacity hover:opacity-85" title="${name}: ${mins}m (${pct}%)"></div>
       `);
 
       legendPills.push(`
-        <div class="flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-mono shadow-2xs">
-          <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color: ${color};"></span>
-          <span class="font-bold text-slate-800">${name}</span>
+        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50/90 border border-slate-200/70 text-[11px] font-mono">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${color};"></span>
+          <span class="font-semibold text-slate-800">${name}</span>
           <span class="text-slate-500">${mins}m <span class="text-slate-400">(${pct}%)</span></span>
           ${wattsRange ? `<span class="text-slate-400 text-[10px] hidden sm:inline pl-1 border-l border-slate-200">${wattsRange}</span>` : ''}
         </div>
@@ -3213,12 +3247,12 @@ function renderPlannedWorkoutChart(ev) {
       const pct = Math.round((item.secs / (activeTotal || 1)) * 100);
       const mins = Math.round(item.secs / 60);
       ribbonSegments.push(`
-        <div style="width: ${(item.secs / (activeTotal || 1) * 100).toFixed(1)}%; background-color: ${item.color};" class="h-3 relative group transition-transform hover:scale-y-125" title="${item.name}: ${mins}m (${pct}%)"></div>
+        <div style="width: ${(item.secs / (activeTotal || 1) * 100).toFixed(1)}%; background-color: ${item.color};" class="h-2.5 first:rounded-l-full last:rounded-r-full transition-opacity hover:opacity-85" title="${item.name}: ${mins}m (${pct}%)"></div>
       `);
       legendPills.push(`
-        <div class="flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-mono shadow-2xs">
-          <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color: ${item.color};"></span>
-          <span class="font-bold text-slate-800">${item.name}</span>
+        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50/90 border border-slate-200/70 text-[11px] font-mono">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${item.color};"></span>
+          <span class="font-semibold text-slate-800">${item.name}</span>
           <span class="text-slate-500">${mins}m <span class="text-slate-400">(${pct}%)</span></span>
         </div>
       `);
@@ -3226,62 +3260,60 @@ function renderPlannedWorkoutChart(ev) {
   }
 
   return `
-    <div class="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-xs">
+    <div class="mt-4 p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       <!-- Chart Header & Metrics -->
-      <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200 flex-wrap gap-2">
-        <div class="flex items-center gap-2">
-          <div class="w-7 h-7 rounded-lg bg-sky-100 text-[#0284c7] flex items-center justify-center font-bold text-sm">
-            📊
-          </div>
+      <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 flex-wrap gap-2">
+        <div class="flex items-center gap-2.5">
+          ${getSportBadge(sport, 'md')}
           <div>
-            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
               Estructura Planificada Intervals.icu
-              <span class="text-[10px] px-2 py-0.5 rounded font-mono font-normal bg-sky-50 text-[#0284c7] border border-sky-200">Zonas & Perfil</span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full font-mono font-medium bg-sky-50 text-[#0284c7] border border-sky-200/70">Zonas &amp; Perfil</span>
             </h4>
-            <p class="text-[10px] text-slate-500">Pasa el cursor por cada bloque para ver sus rangos objetivo exactos de potencia, ritmo y pulso.</p>
+            <p class="text-[11px] text-slate-400">Pulsa o pasa el cursor por cada bloque para ver sus rangos objetivo de potencia, ritmo y pulso.</p>
           </div>
         </div>
         
         <div class="flex items-center gap-1.5 flex-wrap">
-          ${wdoc.normalized_power ? `<span class="px-2 py-0.5 rounded text-[11px] font-mono bg-amber-50 text-amber-700 border border-amber-200" title="Potencia Normalizada Prevista">NP: ${Math.round(wdoc.normalized_power)}W</span>` : ''}
-          ${wdoc.average_watts ? `<span class="px-2 py-0.5 rounded text-[11px] font-mono bg-white text-slate-700 border border-slate-200" title="Potencia Media Prevista">P.Med: ${Math.round(wdoc.average_watts)}W</span>` : ''}
-          ${wdoc.variability_index ? `<span class="px-2 py-0.5 rounded text-[11px] font-mono bg-purple-50 text-purple-700 border border-purple-200" title="Índice de Variabilidad">VI: ${wdoc.variability_index.toFixed(2)}</span>` : ''}
-          ${ev.planned_load ? `<span class="px-2 py-0.5 rounded text-[11px] font-mono bg-amber-50 text-amber-700 border border-amber-200 font-bold">${ev.planned_load} TSS</span>` : ''}
+          ${wdoc.normalized_power ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-amber-50 text-amber-700 border border-amber-200/70" title="Potencia Normalizada Prevista">NP: ${Math.round(wdoc.normalized_power)}W</span>` : ''}
+          ${wdoc.average_watts ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-slate-50 text-slate-700 border border-slate-200/80" title="Potencia Media Prevista">P.Med: ${Math.round(wdoc.average_watts)}W</span>` : ''}
+          ${wdoc.variability_index ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-purple-50 text-purple-700 border border-purple-200/70" title="Índice de Variabilidad">VI: ${wdoc.variability_index.toFixed(2)}</span>` : ''}
+          ${ev.planned_load ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-amber-50 text-amber-700 border border-amber-200/70 font-bold">${ev.planned_load} TSS</span>` : ''}
         </div>
       </div>
 
-      <!-- SVG Stepped Chart -->
-      <div class="relative bg-white p-3 rounded-lg border border-slate-200 overflow-hidden shadow-2xs">
+      <!-- SVG Stepped Chart (Borderless Rounded-Cap Editorial Style) -->
+      <div class="relative bg-white pt-1 pb-1 overflow-hidden">
         <svg viewBox="0 0 ${svgWidth} ${svgHeight}" class="w-full h-40 sm:h-48 overflow-visible select-none" preserveAspectRatio="none">
           <!-- Grid lines -->
-          <line x1="0" y1="${threshY}" x2="${svgWidth}" y2="${threshY}" stroke="#d97706" stroke-dasharray="3,3" stroke-width="1.2" opacity="0.75" />
-          <text x="${svgWidth - 6}" y="${threshY - 4}" text-anchor="end" fill="#d97706" font-size="9" font-family="monospace" font-weight="bold" opacity="0.95">100% Umbral / ${isSwim ? 'CSS' : (sport === 'cycling' ? 'FTP' : 'Ritmo')}</text>
+          <line x1="0" y1="${threshY}" x2="${svgWidth}" y2="${threshY}" stroke="#d97706" stroke-dasharray="3,4" stroke-width="1" opacity="0.55" />
+          <text x="${svgWidth - 6}" y="${threshY - 4}" text-anchor="end" fill="#d97706" font-size="8.5" font-family="monospace" font-weight="600" opacity="0.85">100% Umbral / ${isSwim ? 'CSS' : (sport === 'cycling' ? 'FTP' : 'Ritmo')}</text>
 
-          <line x1="0" y1="${baselineY - 46}" x2="${svgWidth}" y2="${baselineY - 46}" stroke="#cbd5e1" stroke-dasharray="2,4" stroke-width="0.8" opacity="0.7" />
-          <text x="${svgWidth - 6}" y="${baselineY - 50}" text-anchor="end" fill="#64748b" font-size="8.5" font-family="monospace" opacity="0.8">50%</text>
+          <line x1="0" y1="${baselineY - 46}" x2="${svgWidth}" y2="${baselineY - 46}" stroke="#cbd5e1" stroke-dasharray="2,4" stroke-width="0.8" opacity="0.65" />
+          <text x="${svgWidth - 6}" y="${baselineY - 50}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="monospace">50%</text>
 
-          <!-- Baseline ground -->
-          <line x1="0" y1="${baselineY}" x2="${svgWidth}" y2="${baselineY}" stroke="#94a3b8" stroke-width="1.2" />
+          <!-- Baseline ground (clean hairline) -->
+          <line x1="0" y1="${baselineY}" x2="${svgWidth}" y2="${baselineY}" stroke="#e2e8f0" stroke-width="1" />
 
           <!-- Step blocks -->
           ${stepElements.join('')}
 
           <!-- Time axis labels -->
-          <text x="4" y="${svgHeight - 4}" fill="#64748b" font-size="9.5" font-family="monospace">0:00</text>
-          <text x="${svgWidth / 2}" y="${svgHeight - 4}" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration / 2))}</text>
-          <text x="${svgWidth - 4}" y="${svgHeight - 4}" text-anchor="end" fill="#64748b" font-size="9.5" font-family="monospace">${formatSecsToMinSec(totalDuration)} ${totalDist > 0 ? `• ${(totalDist >= 1000 && sport !== 'swimming') ? (totalDist/1000).toFixed(1)+'km' : Math.round(totalDist)+'m'}` : ''}</text>
+          <text x="4" y="${svgHeight - 4}" fill="#94a3b8" font-size="9" font-family="monospace">0:00</text>
+          <text x="${svgWidth / 2}" y="${svgHeight - 4}" text-anchor="middle" fill="#64748b" font-size="9" font-family="monospace">${formatSecsToMinSec(Math.round(totalDuration / 2))}</text>
+          <text x="${svgWidth - 4}" y="${svgHeight - 4}" text-anchor="end" fill="#64748b" font-size="9" font-family="monospace">${formatSecsToMinSec(totalDuration)} ${totalDist > 0 ? `• ${(totalDist >= 1000 && sport !== 'swimming') ? (totalDist/1000).toFixed(1)+'km' : Math.round(totalDist)+'m'}` : ''}</text>
         </svg>
       </div>
 
       <!-- Zone Distribution Ribbon -->
-      <div class="mt-3.5 pt-3 border-t border-slate-200">
-        <div class="flex items-center justify-between mb-1.5">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">${useSwimDistance ? 'Distribución de Distancia en Zonas (Intervals.icu)' : 'Distribución de Tiempo en Zonas (Intervals.icu)'}</span>
+      <div class="mt-3.5 pt-3 border-t border-slate-100">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${useSwimDistance ? 'Distribución de Distancia en Zonas (Intervals.icu)' : 'Distribución de Tiempo en Zonas (Intervals.icu)'}</span>
           <span class="text-[10px] font-mono text-slate-500">${useSwimDistance ? `${Math.round(activeTotalMeters)} m total` : `${formatSecsToMinSec(totalDuration)} total`}</span>
         </div>
 
         <!-- Ribbon Bar -->
-        <div class="w-full flex rounded-full overflow-hidden bg-slate-100 border border-slate-200 mb-2.5">
+        <div class="w-full flex gap-[1.5px] rounded-full overflow-hidden bg-slate-100 p-[1px] mb-2.5">
           ${ribbonSegments.join('')}
         </div>
 
@@ -3294,7 +3326,7 @@ function renderPlannedWorkoutChart(ev) {
   `;
 }
 
-// Interactive Floating Card Handlers
+// Interactive Floating Card Handlers (Crisp Light Editorial Glass Tooltip)
 window.showWorkoutStepTip = function(e, stepIdx) {
   const blocks = window._currentWorkoutBlocks || [];
   const b = blocks[stepIdx];
@@ -3320,64 +3352,64 @@ window.showWorkoutStepTip = function(e, stepIdx) {
   }
 
   tip.className = window._workoutStepTipPinned
-    ? 'fixed pointer-events-auto z-[9999] hidden shadow-2xl transition-opacity duration-75'
-    : 'fixed pointer-events-none z-[9999] hidden shadow-2xl transition-opacity duration-75';
+    ? 'fixed pointer-events-auto z-[9999] hidden transition-opacity duration-75'
+    : 'fixed pointer-events-none z-[9999] hidden transition-opacity duration-75';
 
   const title = b.repInfo
     ? `${b.repInfo.groupLabel} (Rep ${b.repInfo.repIndex}/${b.repInfo.repTotal})`
     : (b.label || `Intervalo #${stepIdx + 1}`);
 
   tip.innerHTML = `
-    <div class="p-3.5 bg-slate-950/95 border border-slate-700/80 rounded-xl shadow-2xl backdrop-blur-md w-72 sm:w-80 text-xs">
+    <div class="p-3.5 bg-white/95 border border-slate-200/90 rounded-2xl shadow-[0_14px_36px_rgba(15,23,42,0.14)] backdrop-blur-md w-72 sm:w-80 text-xs text-slate-800">
       <!-- Card Header -->
-      <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
+      <div class="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-100">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="w-3 h-3 rounded-full shrink-0 shadow" style="background-color: ${b.color};"></span>
-          <span class="font-bold text-slate-100 truncate">${title}</span>
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${b.color};"></span>
+          <span class="font-bold text-slate-900 truncate tracking-tight">${title}</span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold shrink-0" style="background-color: ${b.color}22; color: ${b.color}; border: 1px solid ${b.color}55;">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0" style="background-color: ${b.color}18; color: ${b.color}; border: 1px solid ${b.color}40;">
             ${b.zoneName}
           </span>
-          <button onclick="window._workoutStepTipPinned=false; window.hideWorkoutStepTip(true);" class="text-slate-400 hover:text-white px-1.5 py-0.5 rounded hover:bg-slate-800 text-xs font-bold leading-none cursor-pointer" title="Cerrar">✕</button>
+          <button onclick="window._workoutStepTipPinned=false; window.hideWorkoutStepTip(true);" class="text-slate-400 hover:text-slate-700 w-5 h-5 inline-flex items-center justify-center rounded-full hover:bg-slate-100 text-xs font-bold leading-none cursor-pointer transition-colors" title="Cerrar">✕</button>
         </div>
       </div>
 
       <!-- Duration & Distance / Rep Pill Grid -->
       <div class="grid grid-cols-2 gap-2 mb-2.5 font-mono text-[11px]">
-        <div class="bg-slate-900/90 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
-          <span class="text-[9.5px] text-slate-500 block uppercase font-semibold">⏱️ Duración</span>
-          <span class="font-bold text-amber-400">${formatSecsToMinSec(b.duration)}</span>
+        <div class="bg-slate-50/90 px-2.5 py-1.5 rounded-xl border border-slate-100">
+          <span class="text-[9.5px] text-slate-400 block uppercase font-semibold">Duración</span>
+          <span class="font-bold text-amber-700">${formatSecsToMinSec(b.duration)}</span>
         </div>
-        <div class="bg-slate-900/90 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
-          <span class="text-[9.5px] text-slate-500 block uppercase font-semibold">📏 ${b.distance > 0 ? 'Distancia' : (b.repInfo ? 'Repetición' : 'Tipo')}</span>
-          <span class="font-bold text-sky-400">${b.distance > 0 ? b.distance + ' m' : (b.repInfo ? b.repInfo.repIndex + '/' + b.repInfo.repTotal : (b.isRest ? 'Pausa' : 'Intervalo'))}</span>
+        <div class="bg-slate-50/90 px-2.5 py-1.5 rounded-xl border border-slate-100">
+          <span class="text-[9.5px] text-slate-400 block uppercase font-semibold">${b.distance > 0 ? 'Distancia' : (b.repInfo ? 'Repetición' : 'Tipo')}</span>
+          <span class="font-bold text-[#0284c7]">${b.distance > 0 ? b.distance + ' m' : (b.repInfo ? b.repInfo.repIndex + '/' + b.repInfo.repTotal : (b.isRest ? 'Pausa' : 'Intervalo'))}</span>
         </div>
       </div>
 
       <!-- Target Range Highlight Box -->
-      <div class="p-2.5 rounded-lg bg-gradient-to-r from-slate-900 via-slate-900/95 to-slate-900 border border-amber-500/30 mb-2 shadow-inner">
-        <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
-          <span class="flex items-center gap-1"><span>🎯</span> Rango Objetivo</span>
-          <span class="text-[9px] font-mono font-normal text-slate-400">${b.targetMetricType || 'Intensidad'}</span>
+      <div class="p-2.5 rounded-xl bg-amber-50/60 border border-amber-200/75 mb-2">
+        <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-0.5">
+          <span>Rango Objetivo</span>
+          <span class="text-[9px] font-mono font-normal text-amber-700/80">${b.targetMetricType || 'Intensidad'}</span>
         </div>
-        <div class="text-[12.5px] font-mono font-bold text-slate-100 leading-snug">
+        <div class="text-[12.5px] font-mono font-bold text-slate-900 leading-snug">
           ${b.targetRange}
         </div>
-        ${b.targetSubtext ? `<div class="text-[10px] font-mono text-slate-400 mt-0.5">${b.targetSubtext}</div>` : ''}
+        ${b.targetSubtext ? `<div class="text-[10px] font-mono text-slate-500 mt-0.5">${b.targetSubtext}</div>` : ''}
       </div>
 
       <!-- Secondary Target / Expected HR -->
       ${b.secondaryTarget ? `
-        <div class="flex items-center justify-between text-[10.5px] font-mono px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800/80 text-slate-300 mb-2">
-          <span class="text-slate-400 flex items-center gap-1"><span>${b.secondaryIcon || '❤️'}</span> ${b.secondaryLabel}:</span>
-          <span class="font-bold text-emerald-400">${b.secondaryTarget}</span>
+        <div class="flex items-center justify-between text-[10.5px] font-mono px-2.5 py-1.5 rounded-xl bg-slate-50/90 border border-slate-100 text-slate-700 mb-2">
+          <span class="text-slate-500 flex items-center gap-1"><span>${b.secondaryIcon || '❤️'}</span> ${b.secondaryLabel}:</span>
+          <span class="font-bold text-emerald-700">${b.secondaryTarget}</span>
         </div>
       ` : ''}
 
       <!-- Physiological Focus / Purpose -->
-      <div class="text-[10px] text-slate-400 leading-snug flex items-start gap-1.5 pt-1.5 border-t border-slate-800/80">
-        <span class="text-amber-400 shrink-0 text-xs">💡</span>
+      <div class="text-[10px] text-slate-500 leading-snug flex items-start gap-1.5 pt-1.5 border-t border-slate-100">
+        <span class="text-amber-500 shrink-0 text-xs">💡</span>
         <span>${b.physioFocus || 'Adaptación al estímulo de entrenamiento'}</span>
       </div>
     </div>
@@ -4016,6 +4048,75 @@ function closePlannedModal() {
   if (modal) modal.classList.add('hidden');
 }
 
+// Editorial 30-Day Range Track + Mini Sparkline (Light Mode Adaptation)
+function renderKpiRangeAndSparkline(containerId, values, color, opts = {}) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const recent = (values || []).filter(v => v !== null && v !== undefined && !isNaN(Number(v))).map(Number).slice(-30);
+  if (recent.length < 2) {
+    container.innerHTML = '';
+    return;
+  }
+
+  const minVal = Math.min(...recent);
+  const maxVal = Math.max(...recent);
+  const avgVal = recent.reduce((a, b) => a + b, 0) / recent.length;
+  const currVal = recent[recent.length - 1];
+  const span = Math.max(maxVal - minVal, 0.01);
+
+  const w = 180;
+  const h = 44;
+  const padX = 5;
+  const trackY = 8;
+  const sparkTop = 18;
+  const sparkBottom = 40;
+
+  const toTrackX = (v) => padX + ((v - minVal) / span) * (w - padX * 2);
+  const avgX = toTrackX(avgVal);
+  const currX = toTrackX(currVal);
+
+  let optimalBandSvg = '';
+  if (opts.optMin !== undefined && opts.optMax !== undefined) {
+    const bStart = Math.max(padX, Math.min(w - padX, toTrackX(opts.optMin)));
+    const bEnd = Math.max(padX, Math.min(w - padX, toTrackX(opts.optMax)));
+    if (bEnd > bStart) {
+      optimalBandSvg = `<line x1="${bStart.toFixed(1)}" y1="${trackY}" x2="${bEnd.toFixed(1)}" y2="${trackY}" stroke="rgba(16, 185, 129, 0.4)" stroke-width="3.5" stroke-linecap="round" />`;
+    }
+  }
+
+  const pts = recent.map((v, i) => {
+    const x = padX + (i / (recent.length - 1)) * (w - padX * 2);
+    const y = sparkBottom - ((v - minVal) / span) * (sparkBottom - sparkTop);
+    return { x, y };
+  });
+
+  const linePoints = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPoints = `${pts[0].x.toFixed(1)},${sparkBottom} ${linePoints} ${pts[pts.length - 1].x.toFixed(1)},${sparkBottom}`;
+  const lastPt = pts[pts.length - 1];
+
+  const decimals = opts.decimals !== undefined ? opts.decimals : 1;
+  const tooltipTitle = `Últimos 30d • Mín: ${minVal.toFixed(decimals)} | Media: ${avgVal.toFixed(decimals)} | Máx: ${maxVal.toFixed(decimals)} | Hoy: ${currVal.toFixed(decimals)}`;
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" class="w-full h-11 overflow-visible block select-none" title="${tooltipTitle}">
+      <!-- 30-day low–high range bar -->
+      <line x1="${padX}" y1="${trackY}" x2="${w - padX}" y2="${trackY}" stroke="#e2e8f0" stroke-width="2.5" stroke-linecap="round" />
+      ${optimalBandSvg}
+      <!-- 30-day average vertical tick -->
+      <line x1="${avgX.toFixed(1)}" y1="${trackY - 4.2}" x2="${avgX.toFixed(1)}" y2="${trackY + 4.2}" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round" />
+      <!-- Today's dot on range bar -->
+      <circle cx="${currX.toFixed(1)}" cy="${trackY}" r="3.6" fill="${color}" stroke="#ffffff" stroke-width="1.6" />
+
+      <!-- Mini 30-day sparkline -->
+      <polygon points="${areaPoints}" fill="${color}" fill-opacity="0.09" />
+      <polyline points="${linePoints}" fill="none" stroke="${color}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+      <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="2.7" fill="${color}" stroke="#ffffff" stroke-width="1.4" />
+    </svg>
+  `;
+
+  return { avgVal, currVal, diff: currVal - avgVal };
+}
+
 // Page 2: PMC and Chatbot
 async function loadPMC(days, forceRefresh = false) {
   state.pmcDays = days;
@@ -4025,26 +4126,82 @@ async function loadPMC(days, forceRefresh = false) {
     const data = await res.json();
     state.pmcData = data;
 
-    // Update Form Status Cards
-    document.getElementById('pmc-ctl-val').textContent = data.current_ctl;
-    document.getElementById('pmc-atl-val').textContent = data.current_atl;
+    const series = Array.isArray(data.series) ? data.series : [];
+    const ctlArr = series.map(d => d.ctl);
+    const atlArr = series.map(d => d.atl);
+    const tsbArr = series.map(d => d.tsb);
+    const acwrArr = series.map(d => (d.ctl > 0 ? +(d.atl / d.ctl).toFixed(2) : null));
+
+    // Update Form Status Cards + 30-day Range Bar & Sparkline
+    const ctlValEl = document.getElementById('pmc-ctl-val');
+    if (ctlValEl) ctlValEl.textContent = data.current_ctl;
+    const ctlStats = renderKpiRangeAndSparkline('pmc-ctl-viz', ctlArr, '#0284c7', { decimals: 1 });
+    const ctlDeltaEl = document.getElementById('pmc-ctl-delta');
+    if (ctlDeltaEl && ctlStats) {
+      const d = ctlStats.diff;
+      const arrow = d >= 0 ? '↑' : '↓';
+      ctlDeltaEl.className = `text-[10.5px] font-mono font-medium ${d >= 0 ? 'text-emerald-600' : 'text-amber-600'}`;
+      ctlDeltaEl.textContent = `${arrow}${Math.abs(d).toFixed(1)} vs 30d`;
+    }
+
+    const atlValEl = document.getElementById('pmc-atl-val');
+    if (atlValEl) atlValEl.textContent = data.current_atl;
+    const atlStats = renderKpiRangeAndSparkline('pmc-atl-viz', atlArr, '#ec4899', { decimals: 1 });
+    const atlDeltaEl = document.getElementById('pmc-atl-delta');
+    if (atlDeltaEl && atlStats) {
+      const d = atlStats.diff;
+      const arrow = d >= 0 ? '↑' : '↓';
+      atlDeltaEl.className = `text-[10.5px] font-mono font-medium ${d > 6 ? 'text-amber-600' : 'text-slate-500'}`;
+      atlDeltaEl.textContent = `${arrow}${Math.abs(d).toFixed(1)} vs 30d`;
+    }
+
     const tsbEl = document.getElementById('pmc-tsb-val');
+    const tsbPill = document.getElementById('pmc-tsb-pill');
+    const zone = window.getTSBZone ? window.getTSBZone(data.current_tsb) : null;
+    const tsbColor = zone ? zone.color : (data.current_tsb >= 0 ? '#10b981' : '#f59e0b');
     if (tsbEl) {
       const sign = data.current_tsb > 0 ? '+' : '';
       tsbEl.textContent = sign + data.current_tsb;
-      const zone = window.getTSBZone ? window.getTSBZone(data.current_tsb) : null;
-      if (zone) {
-        tsbEl.style.color = zone.color;
-        tsbEl.className = 'text-2xl font-bold font-mono';
-        tsbEl.title = `Zona TSB: ${zone.name}`;
+      tsbEl.style.color = tsbColor;
+      tsbEl.className = 'text-2xl font-bold font-mono tracking-tight';
+      tsbEl.title = zone ? `Zona TSB: ${zone.name}` : '';
+    }
+    if (tsbPill && zone) {
+      tsbPill.textContent = zone.name;
+      tsbPill.style.backgroundColor = `${zone.color}18`;
+      tsbPill.style.color = zone.color;
+      tsbPill.style.border = `1px solid ${zone.color}38`;
+    }
+    renderKpiRangeAndSparkline('pmc-tsb-viz', tsbArr, tsbColor, { decimals: 1, optMin: -10, optMax: 25 });
+
+    const acwrVal = Number(data.acwr);
+    const acwrEl = document.getElementById('pmc-acwr-val');
+    if (acwrEl) acwrEl.textContent = data.acwr;
+    const acwrPill = document.getElementById('pmc-acwr-pill');
+    let acwrColor = '#059669';
+    if (acwrPill && !isNaN(acwrVal)) {
+      if (acwrVal >= 0.8 && acwrVal <= 1.3) {
+        acwrColor = '#059669';
+        acwrPill.textContent = 'Óptimo';
+        acwrPill.className = 'px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70';
+      } else if (acwrVal < 0.8) {
+        acwrColor = '#0284c7';
+        acwrPill.textContent = 'Carga Baja';
+        acwrPill.className = 'px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-sky-50 text-[#0284c7] border border-sky-200/70';
+      } else if (acwrVal <= 1.5) {
+        acwrColor = '#d97706';
+        acwrPill.textContent = 'Precaución';
+        acwrPill.className = 'px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70';
       } else {
-        tsbEl.className = data.current_tsb >= 0 ? 'text-2xl font-bold font-mono text-emerald-600' : 'text-2xl font-bold font-mono text-amber-600';
+        acwrColor = '#e11d48';
+        acwrPill.textContent = 'Alto Riesgo';
+        acwrPill.className = 'px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70';
       }
     }
-    document.getElementById('pmc-acwr-val').textContent = data.acwr;
+    renderKpiRangeAndSparkline('pmc-acwr-viz', acwrArr, acwrColor, { decimals: 2, optMin: 0.8, optMax: 1.3 });
 
     // Render Canvas
-    renderPMCChart('pmcChart', data.series);
+    renderPMCChart('pmcChart', series);
 
     // Also load weekly volume chart (last 10 weeks)
     loadWeeklyVolume(forceRefresh);
@@ -4077,12 +4234,229 @@ async function loadHealthLoadHistory(days = 90, forceRefresh = false) {
     if (window.renderHealthLoadChart && data.series) {
       window.renderHealthLoadChart('healthLoadChart', data.series);
     }
+    if (data.series) {
+      renderHealthBiomarkerCards(data.series, data.semaphore);
+    }
     if (data.semaphore) {
       renderHealthSemaphore(data.semaphore);
     }
   } catch (err) {
     console.error('Error loading health & load history:', err);
   }
+}
+
+function renderHealthBiomarkerCards(series, sem) {
+  const container = document.getElementById('health-kpi-cards');
+  if (!container || !Array.isArray(series) || series.length === 0) return;
+
+  const recent14 = series.slice(-14);
+  const recent30 = series.slice(-30);
+  const m = (sem && sem.metrics) || {};
+
+  // Helper: Fitbit-style connected node line over optional green normal band (Image 1 & 3 light editorial style)
+  const buildNodeLineSvg = (points, color, bandLow = null, bandHigh = null, alertFn = null) => {
+    const validPts = points.map((p, idx) => ({ idx, val: p.val, lbl: p.lbl })).filter(p => p.val !== null && p.val !== undefined && !isNaN(p.val));
+    if (validPts.length < 2) return '';
+    const vals = validPts.map(p => Number(p.val));
+    let minV = Math.min(...vals);
+    let maxV = Math.max(...vals);
+    if (bandLow !== null && !isNaN(bandLow)) minV = Math.min(minV, bandLow);
+    if (bandHigh !== null && !isNaN(bandHigh)) maxV = Math.max(maxV, bandHigh);
+    const pad = Math.max((maxV - minV) * 0.18, 2);
+    minV -= pad;
+    maxV += pad;
+    const span = Math.max(maxV - minV, 1);
+
+    const w = 180;
+    const h = 44;
+    const padX = 7;
+    const topY = 5;
+    const botY = 39;
+    const toX = (i) => padX + (i / Math.max(1, points.length - 1)) * (w - padX * 2);
+    const toY = (v) => botY - ((v - minV) / span) * (botY - topY);
+
+    let bandSvg = '';
+    if (bandLow !== null && bandHigh !== null && bandHigh > bandLow) {
+      const y1 = toY(bandHigh);
+      const y2 = toY(bandLow);
+      bandSvg = `<rect x="${padX - 3}" y="${y1.toFixed(1)}" width="${w - (padX - 3) * 2}" height="${Math.max(2, y2 - y1).toFixed(1)}" rx="4" fill="rgba(16, 185, 129, 0.13)" />`;
+    }
+
+    const mapped = validPts.map(p => ({ x: toX(p.idx), y: toY(Number(p.val)), val: Number(p.val) }));
+    const polyPts = mapped.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const dotsSvg = mapped.map((p, i) => {
+      const isAlert = alertFn ? alertFn(p.val) : false;
+      const isLast = i === mapped.length - 1;
+      const dotColor = isAlert ? '#ef4444' : color;
+      const r = isLast ? 3.5 : 2.3;
+      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${dotColor}" stroke="#ffffff" stroke-width="1.3" />`;
+    }).join('');
+
+    return `
+      <svg viewBox="0 0 ${w} ${h}" class="w-full h-11 overflow-visible block select-none">
+        ${bandSvg}
+        <polyline points="${polyPts}" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+        ${dotsSvg}
+      </svg>
+    `;
+  };
+
+  // Helper: Image-2 borderless top-rounded mini bars (for Sleep & Daily TSS)
+  const buildMiniBarsSvg = (items, defaultColor, refLineVal = null) => {
+    if (!items || items.length === 0) return '';
+    const maxV = Math.max(...items.map(i => Number(i.val) || 0), refLineVal || 1, 1);
+    const w = 180;
+    const h = 44;
+    const topY = 4;
+    const botY = 40;
+    const slotW = w / items.length;
+    const barW = Math.max(4, slotW * 0.66);
+
+    let refSvg = '';
+    if (refLineVal && refLineVal > 0) {
+      const ry = botY - (refLineVal / maxV) * (botY - topY);
+      refSvg = `<line x1="0" y1="${ry.toFixed(1)}" x2="${w}" y2="${ry.toFixed(1)}" stroke="#cbd5e1" stroke-dasharray="2,3" stroke-width="0.9" />`;
+    }
+
+    const bars = items.map((it, idx) => {
+      const val = Number(it.val) || 0;
+      const bh = val > 0 ? Math.max(3, (val / maxV) * (botY - topY)) : 2;
+      const x = idx * slotW + (slotW - barW) / 2;
+      const y = botY - bh;
+      const fill = val > 0 ? (it.color || defaultColor) : '#e2e8f0';
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${fill}" fill-opacity="${val > 0 ? '0.9' : '0.6'}" />`;
+    }).join('');
+
+    return `
+      <svg viewBox="0 0 ${w} ${h}" class="w-full h-11 overflow-visible block select-none">
+        ${refSvg}
+        ${bars}
+      </svg>
+    `;
+  };
+
+  // 1. VFC (HRV)
+  const hrvPts = recent14.map(d => ({ val: d.hrv, lbl: d.date }));
+  const latestHrvDay = [...series].reverse().find(d => d.hrv !== null && d.hrv !== undefined);
+  const hrvVal = m.hrv_current ?? (latestHrvDay ? Math.round(latestHrvDay.hrv) : null);
+  const hrvLow = m.hrv_baseline_low ?? (latestHrvDay ? latestHrvDay.hrv_baseline_low : null);
+  const hrvHigh = m.hrv_baseline_high ?? (latestHrvDay ? latestHrvDay.hrv_baseline_high : null);
+  const hrvInRange = hrvVal !== null && hrvLow !== null && hrvHigh !== null && hrvVal >= hrvLow && hrvVal <= hrvHigh;
+  const hrvPill = hrvVal === null
+    ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-slate-100 text-slate-500">--</span>`
+    : (hrvInRange
+        ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">En rango</span>`
+        : `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">${hrvVal < hrvLow ? 'Bajo rango' : 'Alta'}</span>`);
+  const hrvSvg = buildNodeLineSvg(hrvPts, '#0284c7', hrvLow, hrvHigh, v => hrvLow !== null && v < hrvLow);
+
+  // 2. FC Reposo (RHR)
+  const rhrPts = recent14.map(d => ({ val: d.rhr, lbl: d.date }));
+  const latestRhrDay = [...series].reverse().find(d => d.rhr !== null && d.rhr !== undefined);
+  const rhrVal = m.rhr_current ?? (latestRhrDay ? latestRhrDay.rhr : null);
+  const rhrBase = m.rhr_baseline ?? null;
+  const rhrDelta = m.rhr_delta ?? (rhrVal !== null && rhrBase !== null ? rhrVal - rhrBase : 0);
+  const rhrDeltaStr = rhrVal !== null && rhrBase !== null ? `${rhrDelta > 0 ? '+' : ''}${rhrDelta} vs ${rhrBase}` : '';
+  const rhrPill = rhrDelta >= 5
+    ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70">Elevada</span>`
+    : (rhrDelta >= 2
+        ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">+${rhrDelta} ppm</span>`
+        : `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">En rango</span>`);
+  const rhrSvg = buildNodeLineSvg(rhrPts, '#ef4444', rhrBase ? rhrBase - 2 : null, rhrBase ? rhrBase + 2 : null, v => rhrBase && v >= rhrBase + 3);
+
+  // 3. Sueño (Sleep)
+  const sleepItems = recent14.map(d => ({
+    val: d.sleep_hours || 0,
+    color: d.sleep_hours && d.sleep_hours < 6.5 ? '#f59e0b' : '#6366f1'
+  }));
+  const validSleep30 = recent30.map(d => d.sleep_hours).filter(v => v !== null && v !== undefined && v > 0);
+  const sleepAvg30 = validSleep30.length ? (validSleep30.reduce((a, b) => a + b, 0) / validSleep30.length) : null;
+  const latestSleep = m.latest_sleep_hours ?? (validSleep30.length ? validSleep30[validSleep30.length - 1] : null);
+  const sleepPill = latestSleep === null
+    ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-slate-100 text-slate-500">--</span>`
+    : (latestSleep >= 7.0
+        ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">Óptimo</span>`
+        : `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">Justo</span>`);
+  const sleepSvg = buildMiniBarsSvg(sleepItems, '#6366f1', 7.5);
+
+  // 4. Carga Diaria (TSS 48h & 7d)
+  const zoneColorMap = { Z1: '#009e80', Z2: '#009e00', Z3: '#ffcb0e', Z4: '#ff7f0e', Z5: '#dd0447', Z6: '#6633cc', Z7: '#504861', strength: '#111827' };
+  const tssItems = recent14.map(d => {
+    let domColor = '#0284c7';
+    if (d.tss_zones && typeof d.tss_zones === 'object') {
+      let bestK = null, bestV = 0;
+      Object.entries(d.tss_zones).forEach(([k, v]) => {
+        if (v > bestV) { bestV = v; bestK = k; }
+      });
+      if (bestK && zoneColorMap[bestK]) domColor = zoneColorMap[bestK];
+    }
+    return { val: d.total_tss || 0, color: domColor };
+  });
+  const tss48 = m.tss_48h ?? 0;
+  const tss7d = m.tss_7d ?? 0;
+  const tssPill = tss48 >= 220
+    ? `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">Carga Alta</span>`
+    : `<span class="px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-sky-50 text-[#0284c7] border border-sky-200/70">7d: ${tss7d}</span>`;
+  const tssSvg = buildMiniBarsSvg(tssItems, '#0284c7', null);
+
+  container.innerHTML = `
+    <div class="p-3.5 rounded-2xl bg-slate-50/65 border border-slate-200/75 flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 mb-1">
+          <span>VFC Nocturna</span>
+          ${hrvPill}
+        </div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-xl font-bold font-mono tracking-tight text-slate-900">${hrvVal !== null ? hrvVal : '--'} <span class="text-xs font-normal text-slate-400">ms</span></span>
+        </div>
+      </div>
+      <div class="mt-2">${hrvSvg}</div>
+      <span class="text-[10px] font-mono text-slate-400 mt-1">Rango Garmin: ${hrvLow ?? '--'}–${hrvHigh ?? '--'} ms</span>
+    </div>
+
+    <div class="p-3.5 rounded-2xl bg-slate-50/65 border border-slate-200/75 flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 mb-1">
+          <span>FC en Reposo</span>
+          ${rhrPill}
+        </div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-xl font-bold font-mono tracking-tight text-slate-900">${rhrVal !== null ? rhrVal : '--'} <span class="text-xs font-normal text-slate-400">ppm</span></span>
+          ${rhrDeltaStr ? `<span class="text-[10px] font-mono ${rhrDelta >= 2 ? 'text-amber-600' : 'text-slate-400'}">${rhrDeltaStr}</span>` : ''}
+        </div>
+      </div>
+      <div class="mt-2">${rhrSvg}</div>
+      <span class="text-[10px] font-mono text-slate-400 mt-1">Últimos 14 días • Base ${rhrBase ?? '--'} ppm</span>
+    </div>
+
+    <div class="p-3.5 rounded-2xl bg-slate-50/65 border border-slate-200/75 flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 mb-1">
+          <span>Sueño</span>
+          ${sleepPill}
+        </div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-xl font-bold font-mono tracking-tight text-slate-900">${latestSleep !== null ? latestSleep.toFixed(1) : '--'} <span class="text-xs font-normal text-slate-400">h</span></span>
+          ${sleepAvg30 !== null ? `<span class="text-[10px] font-mono text-slate-400">med ${sleepAvg30.toFixed(1)}h</span>` : ''}
+        </div>
+      </div>
+      <div class="mt-2">${sleepSvg}</div>
+      <span class="text-[10px] font-mono text-slate-400 mt-1">Últimos 14 días (ref. 7.5 h)</span>
+    </div>
+
+    <div class="p-3.5 rounded-2xl bg-slate-50/65 border border-slate-200/75 flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500 mb-1">
+          <span>Carga 48h</span>
+          ${tssPill}
+        </div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-xl font-bold font-mono tracking-tight text-slate-900">${tss48} <span class="text-xs font-normal text-slate-400">TSS</span></span>
+        </div>
+      </div>
+      <div class="mt-2">${tssSvg}</div>
+      <span class="text-[10px] font-mono text-slate-400 mt-1">Últimos 14d por zona dominante</span>
+    </div>
+  `;
 }
 
 function renderHealthSemaphore(sem) {
@@ -4877,8 +5251,7 @@ async function testIntervals() {
 }
 
 async function syncAllData() {
-  const btn = document.getElementById('btn-sync');
-  if (btn) btn.classList.add('animate-spin');
+  setSyncSpinning(true);
   loadStatus();
   await loadWeek(state.weekOffset, true);
   if (state.currentTab === 'form') {
@@ -4888,7 +5261,7 @@ async function syncAllData() {
   } else if (state.currentTab === 'tests') {
     await loadTestsPage(true);
   }
-  if (btn) btn.classList.remove('animate-spin');
+  setSyncSpinning(false);
 }
 
 // Helpers & Sport Presentation (Minimalist Frameless Icons)

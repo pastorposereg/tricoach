@@ -44,75 +44,40 @@
   <!-- Chart.js CDN (deferred so initial shell paints immediately) -->
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
 
-  <!-- Custom CSS (TrainingPeaks Light Aesthetic) -->
-  <link rel="stylesheet" href="/static/css/app.css?v=26">
+  <!-- Custom CSS (Clean Light Telemetry Aesthetic) -->
+  <link rel="stylesheet" href="/static/css/app.css?v=27">
 </head>
-<body class="bg-[#f0f3f8] text-slate-800 min-h-screen flex flex-col antialiased selection:bg-[#0284c7] selection:text-white">
+<body class="bg-[#f4f6fa] text-slate-800 min-h-screen flex flex-col antialiased selection:bg-[#0284c7] selection:text-white">
 
-  <!-- Top Navigation Header (TrainingPeaks Iconic Slate Header) -->
-  <header class="sticky top-0 z-30 px-4 py-2.5 bg-[#1e293b] text-white border-b border-slate-700/80 shadow-sm">
-    <div class="max-w-7xl mx-auto flex items-center justify-between gap-4">
-      
-      <!-- Brand & Phase -->
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0284c7] via-[#00a8cc] to-[#38bdf8] p-0.5 shadow-md shadow-[#0284c7]/25">
-          <div class="w-full h-full bg-[#0f172a] rounded-[10px] flex items-center justify-center font-bold text-[#38bdf8] text-sm">
-            <svg class="w-5 h-5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2l3 7h7l-5.5 4.5 2 7L12 16.5 5.5 20.5l2-7L2 9h7z"/>
-            </svg>
-          </div>
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-sm font-bold tracking-tight text-white">TriCoach <span class="text-[#38bdf8]">Pro</span></h1>
-            <span class="hidden sm:inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#0284c7]/25 text-[#38bdf8] border border-[#0284c7]/40" id="athlete-phase-display">
-              Periodo de Base Aeróbica
-            </span>
-          </div>
-          <span class="text-[11px] text-slate-300 hidden sm:block">Atleta: <span id="athlete-name-display" class="text-white font-medium">Pastor</span></span>
-        </div>
-      </div>
+  <!-- Main Content Body (Full Vertical Space — No Top Logo/Status Header) -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 pt-2.5 sm:px-5 sm:pt-4 pb-24 md:pb-8">
 
-      <!-- Center Desktop Navigation Tabs -->
-      <nav class="hidden md:flex items-center gap-1.5 bg-[#0f172a] p-1 rounded-xl border border-slate-700/70">
-        <button data-tab-target="calendar" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 text-white bg-[#0284c7] shadow-sm transition-all">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
-          Semana y Entrenamientos
+    <!-- Compact Desktop Pill Navigation Strip (Minimalist — No Logo or Connected Apps Bar) -->
+    <div class="hidden md:flex items-center justify-between gap-3 mb-4">
+      <nav class="inline-flex items-center gap-1 bg-white/95 p-1 rounded-full border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <button data-tab-target="calendar" class="px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 bg-slate-900 text-white shadow-sm transition-all">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+          Semana
         </button>
-        <button data-tab-target="form" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white transition-all">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
+        <button data-tab-target="form" class="px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-all">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
           Progresión
         </button>
-        <button data-tab-target="tests" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white transition-all">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
+        <button data-tab-target="tests" class="px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-all">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
           Pruebas
         </button>
       </nav>
 
-      <!-- Right Action Controls & Status Pills -->
-      <div class="flex items-center gap-2 sm:gap-3">
-        <!-- Garmin Pill -->
-        <div id="garmin-status-pill" class="hidden sm:flex"></div>
-        
-        <!-- Intervals Pill -->
-        <div id="intervals-status-pill" class="hidden sm:flex"></div>
-
-        <!-- Sync Button -->
-        <button id="btn-sync" title="Sincronizar Garmin & Intervals" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-sky-300 border border-slate-700 transition-colors">
+      <div class="flex items-center gap-1.5">
+        <button id="btn-sync" data-action="sync" title="Sincronizar Garmin & Intervals" class="p-2 rounded-full bg-white hover:bg-slate-50 text-slate-500 hover:text-[#0284c7] border border-slate-200/90 shadow-2xs transition-colors">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
         </button>
-
-        <!-- Settings Button -->
-        <button id="btn-open-settings" title="Ajustes y Credenciales" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-sky-300 border border-slate-700 transition-colors">
+        <button id="btn-open-settings" data-action="settings" title="Ajustes y Credenciales" class="p-2 rounded-full bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 border border-slate-200/90 shadow-2xs transition-colors">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
         </button>
       </div>
-
     </div>
-  </header>
-
-  <!-- Main Content Body -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6 pb-24 md:pb-8">
 
     <!-- ========================================== -->
     <!-- PÁGINA 1: SEMANA ACTUAL Y ENTRENAMIENTOS   -->
@@ -174,63 +139,81 @@
     <!-- ========================================== -->
     <section id="page-form" class="space-y-6 hidden">
       
-      <!-- Top Metrics Scorecards -->
+      <!-- Top Metrics Scorecards (Clean Editorial Light Cards with Range Track & Sparklines) -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <!-- CTL Fitness -->
-        <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col">
-          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
-            <span>Fitness / Forma (CTL)</span>
-            <span class="w-2.5 h-2.5 rounded-full bg-[#0284c7]"></span>
+        <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-500 mb-1">
+              <span>Fitness (CTL)</span>
+              <span class="w-2 h-2 rounded-full bg-[#0284c7]"></span>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="pmc-ctl-val" class="text-2xl font-bold font-mono tracking-tight text-slate-900">--</span>
+              <span id="pmc-ctl-delta" class="text-[11px] font-mono text-slate-400"></span>
+            </div>
           </div>
-          <span id="pmc-ctl-val" class="text-2xl font-bold font-mono text-[#0284c7]">--</span>
-          <span class="text-[11px] text-slate-400 mt-1">Carga crónica (42 días)</span>
+          <div id="pmc-ctl-viz" class="mt-2.5"></div>
+          <span class="text-[10px] text-slate-400 mt-1.5">Carga crónica (42 días)</span>
         </div>
 
         <!-- ATL Fatigue -->
-        <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col">
-          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
-            <span>Fatiga (ATL)</span>
-            <span class="w-2.5 h-2.5 rounded-full bg-[#ec4899]"></span>
+        <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-500 mb-1">
+              <span>Fatiga (ATL)</span>
+              <span class="w-2 h-2 rounded-full bg-[#ec4899]"></span>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="pmc-atl-val" class="text-2xl font-bold font-mono tracking-tight text-slate-900">--</span>
+              <span id="pmc-atl-delta" class="text-[11px] font-mono text-slate-400"></span>
+            </div>
           </div>
-          <span id="pmc-atl-val" class="text-2xl font-bold font-mono text-[#ec4899]">--</span>
-          <span class="text-[11px] text-slate-400 mt-1">Estrés agudo (7 días)</span>
+          <div id="pmc-atl-viz" class="mt-2.5"></div>
+          <span class="text-[10px] text-slate-400 mt-1.5">Estrés agudo (7 días)</span>
         </div>
 
         <!-- TSB Form / Freshness -->
-        <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col">
-          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
-            <span>Frescura / Balance (TSB)</span>
-            <span class="w-2.5 h-2.5 rounded-full bg-[#d97706]"></span>
+        <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-500 mb-1">
+              <span>Frescura (TSB)</span>
+              <span id="pmc-tsb-pill" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-slate-100 text-slate-600">--</span>
+            </div>
+            <span id="pmc-tsb-val" class="text-2xl font-bold font-mono tracking-tight text-[#d97706]">--</span>
           </div>
-          <span id="pmc-tsb-val" class="text-2xl font-bold font-mono text-[#d97706]">--</span>
-          <span class="text-[11px] text-slate-400 mt-1">Balance = CTL - ATL</span>
+          <div id="pmc-tsb-viz" class="mt-2.5"></div>
+          <span class="text-[10px] text-slate-400 mt-1.5">Balance = CTL − ATL</span>
         </div>
 
         <!-- ACWR Ratio -->
-        <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-col">
-          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
-            <span>Ratio ACWR</span>
-            <span class="text-xs font-mono text-emerald-600 font-bold">Óptimo (0.8-1.3)</span>
+        <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-500 mb-1">
+              <span>Ratio ACWR</span>
+              <span id="pmc-acwr-pill" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">0.8–1.3</span>
+            </div>
+            <span id="pmc-acwr-val" class="text-2xl font-bold font-mono tracking-tight text-slate-900">--</span>
           </div>
-          <span id="pmc-acwr-val" class="text-2xl font-bold font-mono text-slate-900">--</span>
-          <span class="text-[11px] text-slate-400 mt-1">Control de riesgo lesional</span>
+          <div id="pmc-acwr-viz" class="mt-2.5"></div>
+          <span class="text-[10px] text-slate-400 mt-1.5">Control de riesgo lesional</span>
         </div>
       </div>
 
       <!-- PMC Chart Container -->
-      <div class="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+      <div class="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
           <div>
-            <h3 class="text-sm sm:text-base font-bold text-slate-900">Gráfica del Estado de Forma (PMC)</h3>
-            <p class="text-xs text-slate-500">Evolución de las curvas de Carga Crónica (Fitness), Carga Aguda (Fatiga) y Balance (Forma).</p>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0.5">Estado de Forma (PMC)</h3>
+            <p class="text-xs text-slate-500">Carga Crónica (CTL), Carga Aguda (ATL) y Balance (TSB).</p>
           </div>
-          <!-- Range Filters -->
-          <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
-            <button data-pmc-days="30" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">30D</button>
-            <button data-pmc-days="60" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">60D</button>
-            <button data-pmc-days="90" class="px-2.5 py-1 rounded-lg bg-[#0284c7] text-white font-semibold shadow-xs">90D</button>
-            <button data-pmc-days="180" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">180D</button>
-            <button data-pmc-days="365" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">1 Año</button>
+          <!-- Range Filters (Clean Light Capsule Pills) -->
+          <div class="flex items-center gap-0.5 bg-slate-100/90 p-1 rounded-full border border-slate-200/80 text-[11px]">
+            <button data-pmc-days="30" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">30D</button>
+            <button data-pmc-days="60" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">60D</button>
+            <button data-pmc-days="90" class="px-2.5 py-1 rounded-full bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/70">90D</button>
+            <button data-pmc-days="180" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">180D</button>
+            <button data-pmc-days="365" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">1 Año</button>
           </div>
         </div>
 
@@ -239,48 +222,53 @@
         </div>
 
         <!-- Zones Legend -->
-        <div class="mt-4 pt-3 border-t border-slate-200 flex flex-wrap items-center gap-4 text-xs text-slate-600">
+        <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3.5 text-[11px] text-slate-500">
           <span class="font-semibold text-slate-700">Zonas TSB:</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span> Transición (&gt; +25)</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Pico de Forma (+10 a +25)</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span> Neutro / Mantenimiento (-10 a +10)</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span> Sobrecarga Productiva (-30 a -10)</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> Fatiga Crítica (&lt; -30)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-purple-500"></span> Transición (&gt; +25)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Pico (+10 a +25)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-400"></span> Neutro (-10 a +10)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-500"></span> Sobrecarga (-30 a -10)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-rose-500"></span> Fatiga Crítica (&lt; -30)</span>
         </div>
       </div>
 
       <!-- Combined Health & Training Load Chart + Traffic Light Status (Semáforo SNA) -->
-      <div class="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+      <div class="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-3">
           <div>
-            <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-              Carga Diaria por Zonas (TSS) &amp; Respuesta Fisiológica SNA (VFC, FCR y Sueño)
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0.5 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              Carga Diaria por Zonas (TSS) &amp; Respuesta SNA (VFC, FCR y Sueño)
             </h3>
-            <p class="text-xs text-slate-500">Eje Y izq.: TSS diario por proporción en zonas (y fuerza en negro) • Eje Y der.: VFC (azul) con rango normal personal Garmin (verde claro) y FC Reposo (rojo) • Bajo eje X: Horas de sueño.</p>
+            <p class="text-xs text-slate-500">TSS diario por zonas (y fuerza en negro) • VFC (azul) sobre rango normal Garmin (verde) y FC Reposo (rojo) • Sueño bajo eje X.</p>
           </div>
-          <!-- Range Filters (30d, 60d, 90d, 180d, 1 año) -->
-          <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs shrink-0">
-            <button data-health-days="30" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">30D</button>
-            <button data-health-days="60" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">60D</button>
-            <button data-health-days="90" class="px-2.5 py-1 rounded-lg bg-[#0284c7] text-white font-semibold shadow-xs">90D</button>
-            <button data-health-days="180" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">180D</button>
-            <button data-health-days="365" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-colors">1 Año</button>
+          <!-- Range Filters (Clean Light Capsule Pills) -->
+          <div class="flex items-center gap-0.5 bg-slate-100/90 p-1 rounded-full border border-slate-200/80 text-[11px] shrink-0">
+            <button data-health-days="30" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">30D</button>
+            <button data-health-days="60" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">60D</button>
+            <button data-health-days="90" class="px-2.5 py-1 rounded-full bg-white text-slate-900 font-semibold shadow-sm border border-slate-200/70">90D</button>
+            <button data-health-days="180" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">180D</button>
+            <button data-health-days="365" class="px-2.5 py-1 rounded-full text-slate-600 hover:text-slate-900 transition-all">1 Año</button>
           </div>
+        </div>
+
+        <!-- Biomarker Mini-Cards (Fitbit / Whoop Light Editorial Style: VFC, FCR, Sueño, Carga) -->
+        <div id="health-kpi-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+          <!-- Injected via JavaScript -->
         </div>
 
         <!-- Custom Compact Legend -->
         <div class="mb-3 pb-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
           <div class="flex flex-wrap items-center gap-2.5">
             <span class="font-semibold text-slate-700">TSS por Zona:</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#009e80]"></span>Z1</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#009e00]"></span>Z2</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#ffcb0e]"></span>Z3</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#ff7f0e]"></span>Z4</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#dd0447]"></span>Z5</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#6633cc]"></span>Z6</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#504861]"></span>Z7</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-[#111827]"></span>Fuerza</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#009e80]"></span>Z1</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#009e00]"></span>Z2</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#ffcb0e]"></span>Z3</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#ff7f0e]"></span>Z4</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#dd0447]"></span>Z5</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#6633cc]"></span>Z6</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#504861]"></span>Z7</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#111827]"></span>Fuerza</span>
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <span class="flex items-center gap-1.5 font-semibold text-[#0284c7]"><span class="w-3.5 h-0.5 bg-[#0284c7] inline-block"></span>VFC (ms)</span>
@@ -302,18 +290,18 @@
       </div>
 
       <!-- Weekly Volume Chart Card: Planificado vs Real (Últimas 10 semanas) -->
-      <div class="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
+      <div class="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
           <div>
-            <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-[#0284c7]"></span>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0.5 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-[#0284c7]"></span>
               Volumen Semanal en Horas (Planificado vs Real)
             </h3>
             <p class="text-xs text-slate-500">Comparativa directa de horas de entrenamiento planificadas frente al volumen real completado en las últimas 10 semanas.</p>
           </div>
-          <div class="flex items-center gap-3 text-xs">
-            <span class="flex items-center gap-1.5 font-medium text-slate-700"><span class="w-3.5 h-3.5 rounded-sm border-2 border-[#0284c7] bg-sky-100"></span> Horas Planificadas</span>
-            <span class="flex items-center gap-1.5 font-medium text-slate-700"><span class="w-3.5 h-3.5 rounded-sm bg-[#059669]"></span> Horas Reales</span>
+          <div class="flex items-center gap-3.5 text-[11px] text-slate-600">
+            <span class="flex items-center gap-1.5 font-medium"><span class="w-2.5 h-2.5 rounded-full bg-[#38bdf8]/50"></span> Planificadas</span>
+            <span class="flex items-center gap-1.5 font-medium"><span class="w-2.5 h-2.5 rounded-full bg-[#059669]"></span> Reales</span>
           </div>
         </div>
 
@@ -810,23 +798,31 @@
   <!-- ========================================== -->
   <!-- MOBILE BOTTOM NAVIGATION BAR               -->
   <!-- ========================================== -->
-  <nav class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 border-t border-slate-200 px-4 py-2 flex items-center justify-around safe-bottom backdrop-blur-md shadow-lg text-slate-600">
-    <button data-tab-target="calendar" class="flex flex-col items-center gap-1 text-[#0284c7]">
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 border-t border-slate-200/90 px-2 py-2 flex items-center justify-around safe-bottom backdrop-blur-md shadow-lg text-slate-600">
+    <button data-tab-target="calendar" class="flex flex-col items-center gap-0.5 text-[#0284c7] px-2">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
       <span class="text-[10px] font-semibold">Semana</span>
     </button>
-    <button data-tab-target="form" class="flex flex-col items-center gap-1 text-slate-500 hover:text-slate-800">
+    <button data-tab-target="form" class="flex flex-col items-center gap-0.5 text-slate-500 hover:text-slate-800 px-2">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
       <span class="text-[10px] font-semibold">Progresión</span>
     </button>
-    <button data-tab-target="tests" class="flex flex-col items-center gap-1 text-slate-500 hover:text-slate-800">
+    <button data-tab-target="tests" class="flex flex-col items-center gap-0.5 text-slate-500 hover:text-slate-800 px-2">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
       <span class="text-[10px] font-semibold">Pruebas</span>
+    </button>
+    <button data-action="sync" title="Sincronizar" class="flex flex-col items-center gap-0.5 text-slate-500 hover:text-[#0284c7] px-2">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+      <span class="text-[10px] font-semibold">Sync</span>
+    </button>
+    <button data-action="settings" title="Ajustes" class="flex flex-col items-center gap-0.5 text-slate-500 hover:text-slate-800 px-2">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+      <span class="text-[10px] font-semibold">Ajustes</span>
     </button>
   </nav>
 
   <!-- Application Logic Scripts -->
-  <script defer src="/static/js/charts.js?v=26"></script>
-  <script defer src="/static/js/app.js?v=26"></script>
+  <script defer src="/static/js/charts.js?v=27"></script>
+  <script defer src="/static/js/app.js?v=27"></script>
 </body>
 </html>

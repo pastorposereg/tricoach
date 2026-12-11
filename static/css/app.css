@@ -5,10 +5,10 @@
   --color-garmin: #00A3E0;
   --color-intervals: #F36C21;
   
-  /* TrainingPeaks Palette */
+  /* Clean Light Editorial Telemetry Palette */
   --tp-blue: #0284c7;
   --tp-blue-hover: #0369a1;
-  --tp-canvas: #f0f3f8;
+  --tp-canvas: #f4f6fa;
   --tp-surface: #ffffff;
   --tp-surface-subtle: #f8fafc;
   --tp-surface-hover: #f1f5f9;
@@ -34,7 +34,7 @@ body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #f0f3f8;
+  background-color: #f4f6fa;
   color: #0f172a;
   overscroll-behavior-y: none;
   letter-spacing: -0.011em;
@@ -61,32 +61,25 @@ body {
   background: #94a3b8;
 }
 
-/* TrainingPeaks Card Surfaces */
+/* Clean Light Editorial Card Surfaces */
 .glass-panel {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   color: #0f172a;
 }
 
 .glass-panel-interactive {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid rgba(226, 232, 240, 0.85);
   transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
 }
 .glass-panel-interactive:hover {
   background: #f8fafc;
   border-color: #0284c7;
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.12);
-}
-
-/* TrainingPeaks Top Header Bar */
-header.tp-header {
-  background: #1e293b;
-  border-bottom: 1px solid #0f172a;
-  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.10);
 }
 
 /* Glowing borders */
