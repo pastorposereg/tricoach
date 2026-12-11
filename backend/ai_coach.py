@@ -123,41 +123,49 @@ def _calc_inter_block_decoupling(ef1: Optional[float], ef2: Optional[float]) -> 
 class AICoachService:
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+        self._http_session = None
+
+    def _get_session(self):
+        if self._http_session is None:
+            import requests
+            from requests.adapters import HTTPAdapter
+            sess = requests.Session()
+            adapter = HTTPAdapter(pool_connections=4, pool_maxsize=10)
+            sess.mount("https://", adapter)
+            self._http_session = sess
+        return self._http_session
 
     def _call_gemini_api(self, prompt: str, system_instruction: str = SYSTEM_COACH_PROMPT) -> Optional[str]:
         if not self.api_key:
             return None
 
-        # Verified active models in priority order (Gemini 3 Flash primary)
+        # Verified active models in priority order (Gemini 3 Flash primary + fast Flash-Lite backup)
         models_to_try = [
             "gemini-3-flash-preview",
-            "gemini-3.1-flash-lite-preview",
+            "gemini-flash-lite-latest",
             "gemini-flash-latest",
-            "gemini-pro-latest",
-            "gemma-4-31b-it",
+            "gemini-3.1-flash-lite-preview",
         ]
 
-        # 1. Direct HTTP REST API to v1beta (fastest & avoids thought-part leakage)
+        # Direct HTTP REST API to v1beta (pooled keep-alive connection + LOW thinking for fast, rigorous replies)
         try:
-            import requests
+            sess = self._get_session()
 
             for m in models_to_try:
                 max_attempts = 2 if m == "gemini-3-flash-preview" else 1
+                req_timeout = 26 if m == "gemini-3-flash-preview" else 18
                 for attempt in range(max_attempts):
                     try:
                         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={self.api_key}"
                         headers = {"Content-Type": "application/json"}
+                        gen_cfg: Dict[str, Any] = {"temperature": 0.35}
                         payload: Dict[str, Any] = {
                             "contents": [{"parts": [{"text": prompt}]}],
-                            "generationConfig": {"temperature": 0.35},
+                            "system_instruction": {"parts": [{"text": system_instruction}]},
+                            "generationConfig": gen_cfg,
                         }
-                        # Gemma models do not always accept system_instruction; prepend if gemma
-                        if m.startswith("gemma"):
-                            payload["contents"][0]["parts"][0]["text"] = f"{system_instruction}\n\n{prompt}"
-                        else:
-                            payload["system_instruction"] = {"parts": [{"text": system_instruction}]}
 
-                        resp = requests.post(url, json=payload, headers=headers, timeout=45)
+                        resp = sess.post(url, json=payload, headers=headers, timeout=req_timeout)
                         if resp.status_code == 200:
                             data = resp.json()
                             candidates = data.get("candidates", [])
@@ -171,7 +179,7 @@ class AICoachService:
                                 if text_parts:
                                     return "\n".join(text_parts).strip()
                         elif resp.status_code == 503 and attempt + 1 < max_attempts:
-                            time.sleep(1.2)
+                            time.sleep(0.8)
                             continue
                         else:
                             logger.info(f"REST Gemini model {m} HTTP {resp.status_code}: {resp.text[:120]}")
@@ -181,33 +189,6 @@ class AICoachService:
                         break
         except Exception as rest_e:
             logger.warning(f"REST Gemini call failed: {rest_e}")
-
-        # 2. Secondary fallback via google.genai SDK
-        try:
-            from google import genai
-            from google.genai import types
-
-            client = genai.Client(
-                api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=20000),
-            )
-            for m in models_to_try[:3]:
-                try:
-                    response = client.models.generate_content(
-                        model=m,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_instruction,
-                            temperature=0.35,
-                        ),
-                    )
-                    if response and response.text:
-                        return response.text.strip()
-                except Exception as inner_e:
-                    logger.debug(f"google.genai SDK model {m} failed: {inner_e}")
-                    continue
-        except Exception as e:
-            logger.warning(f"google.genai SDK failed: {e}")
 
         return None
 

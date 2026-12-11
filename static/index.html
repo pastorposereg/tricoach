@@ -9,6 +9,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="icon" type="image/svg+xml" href="/static/icons/icon-192.svg">
+  <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -39,11 +41,11 @@
     }
   </script>
 
-  <!-- Chart.js CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+  <!-- Chart.js CDN (deferred so initial shell paints immediately) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
 
   <!-- Custom CSS (TrainingPeaks Light Aesthetic) -->
-  <link rel="stylesheet" href="/static/css/app.css?v=14">
+  <link rel="stylesheet" href="/static/css/app.css?v=26">
 </head>
 <body class="bg-[#f0f3f8] text-slate-800 min-h-screen flex flex-col antialiased selection:bg-[#0284c7] selection:text-white">
 
@@ -824,7 +826,7 @@
   </nav>
 
   <!-- Application Logic Scripts -->
-  <script src="/static/js/charts.js?v=25"></script>
-  <script src="/static/js/app.js?v=25"></script>
+  <script defer src="/static/js/charts.js?v=26"></script>
+  <script defer src="/static/js/app.js?v=26"></script>
 </body>
 </html>

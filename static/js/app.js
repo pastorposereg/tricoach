@@ -8,6 +8,7 @@ const state = {
   currentTab: 'calendar', // 'calendar' | 'form' | 'tests'
   weekOffset: 0,
   weekData: null,
+  weekCache: {},
   pmcDays: 90,
   pmcData: null,
   healthDays: 90,
@@ -21,7 +22,61 @@ const state = {
   athleteStatus: null,
   isSyncing: false,
   activityDetailCache: {},
+  prefetchingActivities: new Set(),
 };
+
+// ==========================================
+// Instant Stale-While-Revalidate (SWR) Client Cache (localStorage)
+// ==========================================
+const TC_STORAGE_PREFIX = 'tricoach_swr_v1_';
+const TC_ACT_INDEX_KEY = `${TC_STORAGE_PREFIX}act_lru`;
+const TC_MAX_CACHED_ACTS = 14;
+
+function tcCacheGet(key, maxAgeMs = 86400000) {
+  try {
+    const raw = localStorage.getItem(TC_STORAGE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (maxAgeMs && parsed.ts && (Date.now() - parsed.ts) > maxAgeMs) return null;
+    return parsed.data;
+  } catch (e) {
+    return null;
+  }
+}
+
+function tcCacheSet(key, data) {
+  try {
+    localStorage.setItem(TC_STORAGE_PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
+  } catch (e) {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+function tcCacheGetActivity(activityId) {
+  return tcCacheGet(`act_${activityId}`, 7 * 86400000);
+}
+
+function tcCacheSaveActivity(activityId, data) {
+  if (!data || data._isLoading) return;
+  try {
+    const aid = String(activityId);
+    tcCacheSet(`act_${aid}`, data);
+    let idx = [];
+    try {
+      idx = JSON.parse(localStorage.getItem(TC_ACT_INDEX_KEY) || '[]');
+      if (!Array.isArray(idx)) idx = [];
+    } catch (_) { idx = []; }
+    idx = [aid, ...idx.filter(x => x !== aid)];
+    while (idx.length > TC_MAX_CACHED_ACTS) {
+      const evicted = idx.pop();
+      try { localStorage.removeItem(`${TC_STORAGE_PREFIX}act_${evicted}`); } catch (_) {}
+    }
+    localStorage.setItem(TC_ACT_INDEX_KEY, JSON.stringify(idx));
+  } catch (e) {
+    // Ignore quota limits
+  }
+}
 
 // Initialize on DOM load
 document.addEventListener('DOMContentLoaded', () => {
@@ -176,116 +231,204 @@ function switchTab(tabId) {
   }
 }
 
+function applyStatusData(data) {
+  if (!data) return;
+  state.athleteStatus = data;
+
+  // Update athlete greeting
+  const nameEl = document.getElementById('athlete-name-display');
+  if (nameEl) nameEl.textContent = data.athlete_name || 'Pastor';
+
+  const phaseEl = document.getElementById('athlete-phase-display');
+  if (phaseEl) phaseEl.textContent = data.athlete_phase || 'Periodo de Base Aeróbica';
+
+  // Status Badges
+  const garminBadge = document.getElementById('garmin-status-pill');
+  if (garminBadge && data.garmin) {
+    if (data.garmin.connected) {
+      garminBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
+      garminBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Garmin Conectado`;
+    } else {
+      garminBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20 cursor-pointer';
+      garminBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Conectar Garmin`;
+      garminBadge.onclick = openSettingsModal;
+    }
+  }
+
+  const intervalsBadge = document.getElementById('intervals-status-pill');
+  if (intervalsBadge && data.intervals) {
+    if (data.intervals.connected) {
+      intervalsBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-orange-500/10 text-orange-400 border border-orange-500/20';
+      intervalsBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-orange-400 animate-pulse"></span> Intervals.icu Conectado`;
+    } else {
+      intervalsBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700 cursor-pointer';
+      intervalsBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Intervals.icu`;
+      intervalsBadge.onclick = openSettingsModal;
+    }
+  }
+
+  // Mobile Remote URL & QR Code
+  const publicUrl = data.public_url || 'http://192.168.1.135:8000';
+  const mobileLinkEl = document.getElementById('mobile-public-url');
+  if (mobileLinkEl) {
+    mobileLinkEl.textContent = publicUrl;
+    mobileLinkEl.href = publicUrl;
+  }
+  const qrImg = document.getElementById('mobile-qr-img');
+  if (qrImg) {
+    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(publicUrl)}`;
+  }
+  const btnCopy = document.getElementById('btn-copy-public-url');
+  if (btnCopy) {
+    btnCopy.onclick = () => {
+      navigator.clipboard.writeText(publicUrl).then(() => {
+        btnCopy.textContent = '¡Copiado!';
+        setTimeout(() => { btnCopy.textContent = 'Copiar'; }, 2000);
+      }).catch(() => {
+        prompt('Copia este enlace para abrir en tu móvil:', publicUrl);
+      });
+    };
+  }
+}
+
 async function loadStatus() {
+  // 0ms instant hydration from localStorage
+  const cachedStatus = tcCacheGet('status', 7 * 86400000);
+  if (cachedStatus) {
+    applyStatusData(cachedStatus);
+  }
   try {
     const res = await fetch('/api/status');
     const data = await res.json();
-    state.athleteStatus = data;
-
-    // Update athlete greeting
-    const nameEl = document.getElementById('athlete-name-display');
-    if (nameEl) nameEl.textContent = data.athlete_name || 'Pastor';
-
-    const phaseEl = document.getElementById('athlete-phase-display');
-    if (phaseEl) phaseEl.textContent = data.athlete_phase || 'Periodo de Base Aeróbica';
-
-    // Status Badges
-    const garminBadge = document.getElementById('garmin-status-pill');
-    if (garminBadge) {
-      if (data.garmin.connected) {
-        garminBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-        garminBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Garmin Conectado`;
-      } else {
-        garminBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20 cursor-pointer';
-        garminBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Conectar Garmin`;
-        garminBadge.onclick = openSettingsModal;
-      }
-    }
-
-    const intervalsBadge = document.getElementById('intervals-status-pill');
-    if (intervalsBadge) {
-      if (data.intervals.connected) {
-        intervalsBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-orange-500/10 text-orange-400 border border-orange-500/20';
-        intervalsBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-orange-400 animate-pulse"></span> Intervals.icu Conectado`;
-      } else {
-        intervalsBadge.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700 cursor-pointer';
-        intervalsBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Intervals.icu`;
-        intervalsBadge.onclick = openSettingsModal;
-      }
-    }
-
-    // Mobile Remote URL & QR Code
-    const publicUrl = data.public_url || 'http://192.168.1.135:8000';
-    const mobileLinkEl = document.getElementById('mobile-public-url');
-    if (mobileLinkEl) {
-      mobileLinkEl.textContent = publicUrl;
-      mobileLinkEl.href = publicUrl;
-    }
-    const qrImg = document.getElementById('mobile-qr-img');
-    if (qrImg) {
-      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(publicUrl)}`;
-    }
-    const btnCopy = document.getElementById('btn-copy-public-url');
-    if (btnCopy) {
-      btnCopy.onclick = () => {
-        navigator.clipboard.writeText(publicUrl).then(() => {
-          btnCopy.textContent = '¡Copiado!';
-          setTimeout(() => { btnCopy.textContent = 'Copiar'; }, 2000);
-        }).catch(() => {
-          prompt('Copia este enlace para abrir en tu móvil:', publicUrl);
-        });
-      };
-    }
+    tcCacheSet('status', data);
+    applyStatusData(data);
   } catch (err) {
     console.error('Error loading status:', err);
   }
 }
 
+function applyWeekData(offset, data) {
+  if (!data) return;
+  state.weekData = data;
+  if (!state.weekCache) state.weekCache = {};
+  state.weekCache[offset] = data;
+
+  if (data.thresholds) {
+    if (!state.athleteStatus) state.athleteStatus = {};
+    state.athleteStatus.thresholds = {
+      ...(state.athleteStatus.thresholds || {}),
+      ...data.thresholds
+    };
+  }
+
+  const titleEl = document.getElementById('week-title-display');
+  if (titleEl) {
+    const isCurrent = offset === 0 ? ' (Esta semana)' : '';
+    titleEl.textContent = `${data.week_label}${isCurrent}`;
+  }
+
+  const dateRangeEl = document.getElementById('week-dates-display');
+  if (dateRangeEl) {
+    dateRangeEl.textContent = data.date_range;
+  }
+
+  renderCalendarGrid(data.days || []);
+  renderWeeklyZoneSummary(data.zone_summary, data.totals);
+}
+
+function prefetchActivityFast(activityId) {
+  const aid = String(activityId || '');
+  if (!aid) return;
+  if (state.activityDetailCache[aid] && !state.activityDetailCache[aid]._isLoading) return;
+  const lsCached = tcCacheGetActivity(aid);
+  if (lsCached && !lsCached.ai_pending) {
+    state.activityDetailCache[aid] = lsCached;
+    return;
+  }
+  if (!state.prefetchingActivities) state.prefetchingActivities = new Set();
+  if (state.prefetchingActivities.has(aid)) return;
+  state.prefetchingActivities.add(aid);
+
+  fetch(`/api/activity/${aid}?fast=true`)
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data && data.activity) {
+        state.activityDetailCache[aid] = data;
+        if (!data.ai_pending) tcCacheSaveActivity(aid, data);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      state.prefetchingActivities.delete(aid);
+    });
+}
+window.prefetchActivityFast = prefetchActivityFast;
+
+function scheduleIdlePrefetchForWeek(weekData) {
+  if (!weekData || !Array.isArray(weekData.days)) return;
+  const recentIds = [];
+  for (let dIdx = weekData.days.length - 1; dIdx >= 0; dIdx--) {
+    const comp = weekData.days[dIdx].completed || [];
+    for (let aIdx = comp.length - 1; aIdx >= 0; aIdx--) {
+      const aid = String(comp[aIdx].activity_id || '');
+      if (aid && !recentIds.includes(aid)) recentIds.push(aid);
+      if (recentIds.length >= 2) break;
+    }
+    if (recentIds.length >= 2) break;
+  }
+  setTimeout(() => {
+    recentIds.forEach(id => prefetchActivityFast(id));
+    if (!Array.isArray(state.gearCatalog) || state.gearCatalog.length === 0) {
+      fetchGearCatalog(false).catch(() => {});
+    }
+  }, 450);
+}
+
 async function loadWeek(offset, forceRefresh = false) {
   state.weekOffset = offset;
   const container = document.getElementById('week-days-container');
-  if (container) {
+  const syncBtn = document.getElementById('btn-sync');
+
+  // 0ms SWR Instant Render: hydrate from in-memory or localStorage before network returns!
+  let showedCached = false;
+  if (!forceRefresh) {
+    const memWeek = state.weekCache && state.weekCache[offset];
+    const lsWeek = memWeek || tcCacheGet(`week_${offset}`, 24 * 3600000);
+    if (lsWeek && Array.isArray(lsWeek.days)) {
+      applyWeekData(offset, lsWeek);
+      showedCached = true;
+    }
+  }
+
+  if (!showedCached && container) {
     container.innerHTML = `
       <div class="col-span-full py-16 flex flex-col items-center justify-center text-slate-400">
         <svg class="animate-spin h-8 w-8 text-[#0284c7] mb-3" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
         <span class="text-sm">Cargando semana y actividades...</span>
       </div>`;
+  } else if (syncBtn) {
+    syncBtn.classList.add('animate-spin');
   }
 
   try {
     const url = `/api/week?offset=${offset}` + (forceRefresh ? '&refresh=true' : '');
     const res = await fetch(url);
     const data = await res.json();
-    state.weekData = data;
-    if (data.thresholds) {
-      if (!state.athleteStatus) state.athleteStatus = {};
-      state.athleteStatus.thresholds = {
-        ...(state.athleteStatus.thresholds || {}),
-        ...data.thresholds
-      };
+    // Ignore stale responses if user already switched to another week
+    if (state.weekOffset !== offset) return;
+    tcCacheSet(`week_${offset}`, data);
+    applyWeekData(offset, data);
+    if (offset === 0) {
+      scheduleIdlePrefetchForWeek(data);
     }
-
-    // Header updates
-    const titleEl = document.getElementById('week-title-display');
-    if (titleEl) {
-      const isCurrent = offset === 0 ? ' (Esta semana)' : '';
-      titleEl.textContent = `${data.week_label}${isCurrent}`;
-    }
-
-    const dateRangeEl = document.getElementById('week-dates-display');
-    if (dateRangeEl) {
-      dateRangeEl.textContent = data.date_range;
-    }
-
-    // Render Calendar
-    renderCalendarGrid(data.days);
-
-    // Render Weekly Zone Summary Box
-    renderWeeklyZoneSummary(data.zone_summary, data.totals);
   } catch (err) {
     console.error('Error loading week:', err);
-    if (container) {
+    if (!showedCached && container) {
       container.innerHTML = `<div class="col-span-full py-8 text-center text-rose-400">Error al cargar la semana. Por favor recarga.</div>`;
+    }
+  } finally {
+    if (syncBtn && showedCached) {
+      syncBtn.classList.remove('animate-spin');
     }
   }
 }
@@ -451,7 +594,7 @@ function renderCompletedItems(items) {
     }
 
     return `
-      <div onclick="openActivityModal('${act.activity_id}')" 
+      <div onclick="openActivityModal('${act.activity_id}')" onmouseenter="prefetchActivityFast('${act.activity_id}')" 
            class="p-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 ${borderLeftClass} cursor-pointer shadow-xs transition-all group">
         <div class="flex items-center justify-between gap-1.5 mb-1.5">
           <div class="flex items-center gap-1.5 min-w-0">
@@ -862,7 +1005,65 @@ async function deleteNoteEvent(eventId) {
   }
 }
 
-// Activity Modal
+// Activity Modal (2-Phase Progressive Loading: Instant Telemetry + Async Gemini 3 Flash AI)
+async function loadPendingActivityAI(activityId, refresh = false) {
+  const modal = document.getElementById('activity-modal');
+  try {
+    const res = await fetch(`/api/activity/${activityId}/ai-analysis${refresh ? '?refresh=true' : ''}`);
+    if (!res.ok) return;
+    const aiPayload = await res.json();
+    const cached = state.activityDetailCache && state.activityDetailCache[activityId];
+    if (cached) {
+      cached.coach_analysis = aiPayload.coach_analysis;
+      if (aiPayload.season_phase) {
+        cached.season_phase = aiPayload.season_phase;
+        if (cached.activity) cached.activity.season_phase = aiPayload.season_phase;
+      }
+      cached.ai_pending = false;
+      tcCacheSaveActivity(activityId, cached);
+    }
+
+    // Update ONLY the AI analysis section in-place if this same activity modal is still open (zero flicker!)
+    if (
+      modal &&
+      !modal.classList.contains('hidden') &&
+      state.currentModalActivity &&
+      String(state.currentModalActivity.activity_id) === String(activityId)
+    ) {
+      const body = document.getElementById('coach-analysis-body');
+      if (body && aiPayload.coach_analysis) {
+        body.innerHTML = formatCoachReport(aiPayload.coach_analysis.content);
+      }
+      const metaEl = document.getElementById('coach-analysis-meta');
+      if (metaEl && aiPayload.coach_analysis) {
+        const ca = aiPayload.coach_analysis;
+        const samples = state.currentModalActivity?.stream_profile?.samples_1hz || 0;
+        const parts = [];
+        if (ca.analyzed_1hz || samples > 0) parts.push(`Telemetría 1 Hz (${samples} s)`);
+        parts.push(ca.source === 'gemini_ai' ? 'Gemini 3 Flash' : 'Motor Experto Fisiología');
+        metaEl.textContent = parts.join(' • ');
+      }
+      const phasePill = document.getElementById('coach-analysis-phase-pill');
+      if (phasePill && aiPayload.coach_analysis?.phase_name) {
+        phasePill.textContent = aiPayload.coach_analysis.phase_name;
+        phasePill.classList.remove('hidden');
+      }
+      const regenBtn = document.getElementById('btn-regen-ai-analysis');
+      if (regenBtn) {
+        regenBtn.classList.remove('hidden');
+        regenBtn.disabled = false;
+        regenBtn.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg><span>Regenerar</span>`;
+      }
+    }
+  } catch (err) {
+    console.error('Error loading async AI analysis:', err);
+    const body = document.getElementById('coach-analysis-body');
+    if (body && state.currentModalActivity && String(state.currentModalActivity.activity_id) === String(activityId)) {
+      body.innerHTML = `<div class="text-xs text-rose-600 py-2">No se pudo generar el análisis IA en este momento. Pulsa <b>Regenerar</b> para reintentarlo.</div>`;
+    }
+  }
+}
+
 async function openActivityModal(activityId) {
   const modal = document.getElementById('activity-modal');
   const content = document.getElementById('activity-modal-content');
@@ -877,14 +1078,19 @@ async function openActivityModal(activityId) {
     gearBtn.classList.remove('bg-sky-100', 'text-[#0284c7]', 'border-sky-300');
   }
 
-  // 1. Instant Cache hit (< 1ms)
+  // 1. Instant Cache hit (< 5ms): memory first, then persistent localStorage!
   if (!state.activityDetailCache) state.activityDetailCache = {};
-  if (state.activityDetailCache[activityId]) {
-    renderActivityModalContent(state.activityDetailCache[activityId]);
+  let cachedDetail = state.activityDetailCache[activityId] || tcCacheGetActivity(activityId);
+  if (cachedDetail && cachedDetail.activity) {
+    state.activityDetailCache[activityId] = cachedDetail;
+    renderActivityModalContent(cachedDetail);
+    if (cachedDetail.ai_pending) {
+      loadPendingActivityAI(activityId, false);
+    }
     return;
   }
 
-  // 2. Progressive loading: Check if activity summary exists in state.weekData for 0ms preview
+  // 2. Progressive 0ms preview from state.weekData while Phase-1 telemetry fetches (~0.9s)
   let foundAct = null;
   if (state.weekData && Array.isArray(state.weekData.days)) {
     for (const day of state.weekData.days) {
@@ -898,7 +1104,6 @@ async function openActivityModal(activityId) {
   }
 
   if (foundAct) {
-    const durMins = Math.round((foundAct.duration_seconds || 0) / 60);
     const speedMps = foundAct.avg_speed_mps || 0;
     const paceStr = speedMps > 0 
       ? (foundAct.sport_type === 'swimming'
@@ -941,19 +1146,26 @@ async function openActivityModal(activityId) {
     content.innerHTML = `
       <div class="py-20 flex flex-col items-center justify-center text-slate-400">
         <svg class="animate-spin h-9 w-9 text-sky-400 mb-3" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
-        <span class="text-sm font-medium">Analizando entrenamiento y telemetría...</span>
+        <span class="text-sm font-medium">Cargando telemetría, laps y equipo...</span>
       </div>
     `;
   }
 
-  // 3. Fast background fetch
+  // 3. Phase-1 Fast Telemetry Fetch (~0.9s cold, ~20ms warm -> chart, laps, decoupling, gear & period immediately!)
   try {
-    const res = await fetch(`/api/activity/${activityId}`);
+    const res = await fetch(`/api/activity/${activityId}?fast=true`);
     if (res.ok) {
       const data = await res.json();
       state.activityDetailCache[activityId] = data;
+      if (!data.ai_pending) {
+        tcCacheSaveActivity(activityId, data);
+      }
       if (!modal.classList.contains('hidden')) {
         renderActivityModalContent(data);
+      }
+      // 4. Phase-2 Non-blocking Gemini 3 Flash 1 Hz Analysis (only if not yet cached!)
+      if (data.ai_pending) {
+        loadPendingActivityAI(activityId, false);
       }
     }
   } catch (err) {
@@ -979,20 +1191,7 @@ async function regenerateActivityAnalysis(activityId) {
       </div>
     `;
   }
-  try {
-    const res = await fetch(`/api/activity/${activityId}?refresh_ai=true`);
-    if (res.ok) {
-      const data = await res.json();
-      if (!state.activityDetailCache) state.activityDetailCache = {};
-      state.activityDetailCache[activityId] = data;
-      const modal = document.getElementById('activity-modal');
-      if (modal && !modal.classList.contains('hidden')) {
-        renderActivityModalContent(data);
-      }
-    }
-  } catch (err) {
-    console.error('Error regenerating AI analysis:', err);
-  }
+  await loadPendingActivityAI(activityId, true);
 }
 window.regenerateActivityAnalysis = regenerateActivityAnalysis;
 
@@ -1241,6 +1440,7 @@ async function selectActivityGear(activityId, gearUuid) {
     act.gear = newGear;
     if (state.activityDetailCache && state.activityDetailCache[activityId]?.activity) {
       state.activityDetailCache[activityId].activity.gear = newGear;
+      tcCacheSaveActivity(activityId, state.activityDetailCache[activityId]);
     }
 
     // Also update accumulated km on any other cached activities in memory
@@ -2047,12 +2247,12 @@ function renderActivityModalContent(data) {
       const spCtx = data.season_phase || act.season_phase || {};
       const phaseLabel = coach.phase_name || spCtx.phase_name || '';
       const isGemini = coach.source === 'gemini_ai';
+      const isAiWaiting = Boolean(data._isLoading || data.ai_pending || coach.source === 'pending');
       const has1Hz = Boolean(coach.analyzed_1hz || (act.stream_profile && act.stream_profile.samples_1hz));
       const samples1Hz = act.stream_profile && act.stream_profile.samples_1hz ? act.stream_profile.samples_1hz : 0;
       const subtitleParts = [];
-      if (phaseLabel) subtitleParts.push(`Periodo: ${phaseLabel}`);
       if (has1Hz) subtitleParts.push(`Telemetría 1 Hz (${samples1Hz} s)`);
-      subtitleParts.push(isGemini ? 'Gemini 3 Flash' : 'Motor Experto Fisiología');
+      subtitleParts.push(isGemini || isAiWaiting ? 'Gemini 3 Flash' : 'Motor Experto Fisiología');
       return `
         <div class="p-5 rounded-xl bg-purple-50/70 border border-purple-200 shadow-xs mb-6 text-slate-800">
           <div class="flex items-start sm:items-center justify-between gap-2 mb-3 pb-2.5 border-b border-purple-200/70 flex-wrap">
@@ -2063,24 +2263,22 @@ function renderActivityModalContent(data) {
               <div>
                 <h3 class="text-sm font-bold text-slate-900">Análisis del Entrenador Experto en Triatlón</h3>
                 <div class="flex items-center flex-wrap gap-1.5 mt-0.5">
-                  ${phaseLabel ? `<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200">${phaseLabel}</span>` : ''}
-                  <span class="text-[11px] text-purple-700">${subtitleParts.filter(p => !p.startsWith('Periodo:')).join(' • ')}</span>
+                  <span id="coach-analysis-phase-pill" class="${phaseLabel ? '' : 'hidden'} text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200">${phaseLabel}</span>
+                  <span id="coach-analysis-meta" class="text-[11px] text-purple-700">${subtitleParts.join(' • ')}</span>
                 </div>
               </div>
             </div>
-            ${!data._isLoading ? `
-              <button type="button" id="btn-regen-ai-analysis" onclick="regenerateActivityAnalysis('${act.activity_id}')" title="Regenerar análisis IA con telemetría 1 Hz y notas actuales"
-                class="px-2.5 py-1 rounded-lg bg-white hover:bg-purple-100/70 text-purple-700 border border-purple-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-2xs shrink-0">
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                <span>Regenerar</span>
-              </button>
-            ` : ''}
+            <button type="button" id="btn-regen-ai-analysis" onclick="regenerateActivityAnalysis('${act.activity_id}')" title="Regenerar análisis IA con telemetría 1 Hz y notas actuales"
+              class="${isAiWaiting ? 'hidden' : ''} px-2.5 py-1 rounded-lg bg-white hover:bg-purple-100/70 text-purple-700 border border-purple-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-2xs shrink-0">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              <span>Regenerar</span>
+            </button>
           </div>
           <div id="coach-analysis-body" class="prose prose-sm max-w-none text-slate-700 text-xs leading-relaxed space-y-2.5">
-            ${data._isLoading ? `
+            ${isAiWaiting ? `
               <div class="flex items-center gap-2.5 py-3 text-purple-800 text-xs">
                 <svg class="w-4 h-4 animate-spin text-purple-600 shrink-0" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
-                <span>Analizando telemetría segundo a segundo (1 Hz), laps reales y periodo de temporada en Intervals.icu con Gemini 3 Flash...</span>
+                <span>${samples1Hz > 0 ? `Analizando ${samples1Hz.toLocaleString('es-ES')} muestras 1 Hz${phaseLabel ? ` en periodo ${phaseLabel}` : ''} con Gemini 3 Flash...` : 'Analizando telemetría segundo a segundo (1 Hz), laps reales y periodo de temporada con Gemini 3 Flash...'}</span>
               </div>
             ` : formatCoachReport(coach.content)}
           </div>

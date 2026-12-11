@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -50,7 +52,30 @@ class DataManager:
         self._health_load_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
         self._gear_catalog_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
         self._activity_gear_ts: Dict[str, float] = {}
+        self._recent_garmin_acts_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+        self._day_wellness_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._ai_locks: Dict[str, threading.Lock] = {}
+        self._ai_locks_guard = threading.Lock()
         self._cache_ttl: float = 300.0  # 5 minutes in-memory cache
+
+    def _get_ai_lock(self, act_id_str: str) -> threading.Lock:
+        with self._ai_locks_guard:
+            lock = self._ai_locks.get(act_id_str)
+            if lock is None:
+                lock = threading.Lock()
+                self._ai_locks[act_id_str] = lock
+            return lock
+
+    def _get_recent_garmin_activities_cached(self, limit: int = 40, force_refresh: bool = False) -> List[Dict[str, Any]]:
+        now = time.time()
+        if not force_refresh and self._recent_garmin_acts_cache:
+            c_ts, c_acts = self._recent_garmin_acts_cache
+            if (now - c_ts) < 90.0:
+                return c_acts
+        acts = self.garmin.get_activities(limit=limit)
+        if acts:
+            self._recent_garmin_acts_cache = (now, acts)
+        return acts
 
     def clear_cache(self):
         self._week_cache.clear()
@@ -90,30 +115,55 @@ class DataManager:
         monday, sunday, week_label = self.get_week_range(offset_weeks)
         start_str = monday.strftime("%Y-%m-%d")
         end_str = sunday.strftime("%Y-%m-%d")
+        today_str = date.today().strftime("%Y-%m-%d")
 
-        # 0. Ensure live Intervals.icu thresholds & zone definitions (FTP, Run Pace, Swim CSS) are fresh
-        disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=0 if force_refresh else 300)
+        # 0-2. Parallel fetch of thresholds, planned workouts, Garmin activities, Intervals activities,
+        #      batch 7-day wellness (1 single Intervals call!), and today's Garmin wellness (ONLY for today!).
+        def _safe_garmin_acts() -> List[Dict[str, Any]]:
+            try:
+                return self._get_recent_garmin_activities_cached(limit=40, force_refresh=force_refresh)
+            except Exception as e:
+                logger.warning(f"Error fetching Garmin activities: {e}")
+                return []
 
-        # 1. Fetch planned workouts from Intervals.icu
-        planned_events = self.intervals.get_planned_events(start_str, end_str)
+        def _safe_icu_acts() -> List[Dict[str, Any]]:
+            try:
+                return self.intervals.get_activities_by_range(start_str, end_str)
+            except Exception as e:
+                logger.warning(f"Error fetching Intervals.icu activities: {e}")
+                return []
 
-        # 2. Fetch completed activities from Garmin + enrich with Intervals.icu (exact TSS & zone times)
+        def _safe_icu_wellness() -> Dict[str, Dict[str, Any]]:
+            try:
+                return self.intervals.get_wellness_range(start_str, end_str, ttl_seconds=0 if force_refresh else 180)
+            except Exception:
+                return {}
+
+        def _safe_today_garmin_w() -> Optional[Dict[str, Any]]:
+            if not (start_str <= today_str <= end_str):
+                return None
+            return self._get_day_wellness(today_str, allow_garmin=True)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            f_th = pool.submit(self.intervals.ensure_fresh_thresholds, 0 if force_refresh else 300)
+            f_plan = pool.submit(self.intervals.get_planned_events, start_str, end_str)
+            f_gacts = pool.submit(_safe_garmin_acts)
+            f_iacts = pool.submit(_safe_icu_acts)
+            f_well = pool.submit(_safe_icu_wellness)
+            f_today_w = pool.submit(_safe_today_garmin_w)
+
+            disciplines_thresholds = f_th.result()
+            planned_events = f_plan.result()
+            recent_acts = f_gacts.result()
+            icu_acts = f_iacts.result()
+            week_wellness_map = f_well.result() or {}
+            today_garmin_w = f_today_w.result()
+
         completed_activities = []
-        try:
-            recent_acts = self.garmin.get_activities(limit=40)
-            for act in recent_acts:
-                act_time = act.get("start_time", "")[:10]
-                if start_str <= act_time <= end_str:
-                    completed_activities.append(act)
-        except Exception as e:
-            logger.warning(f"Error fetching Garmin activities: {e}")
-
-        # Fetch Intervals.icu activities for exact TSS, pace/power zone times, and fallback when Garmin lacks older/remote activities
-        icu_acts: List[Dict[str, Any]] = []
-        try:
-            icu_acts = self.intervals.get_activities_by_range(start_str, end_str)
-        except Exception as e:
-            logger.warning(f"Error fetching Intervals.icu activities: {e}")
+        for act in recent_acts:
+            act_time = act.get("start_time", "")[:10]
+            if start_str <= act_time <= end_str:
+                completed_activities.append(dict(act))
 
         if icu_acts:
             icu_by_ext = {str(a["external_id"]): a for a in icu_acts if a.get("external_id")}
@@ -195,8 +245,19 @@ class DataManager:
                     "efficiency": eff,
                 })
 
-            # Fetch or mock daily wellness
-            wellness = self._get_day_wellness(cur_str)
+            # Use already-fetched batch wellness (ZERO blocking HTTP calls inside the 7-day loop!)
+            if cur_str == today_str and isinstance(today_garmin_w, dict):
+                base_w = dict(week_wellness_map.get(cur_str) or {})
+                for k_w, v_w in today_garmin_w.items():
+                    if v_w is not None:
+                        base_w[k_w] = v_w
+                wellness = base_w
+            elif cur_str in week_wellness_map:
+                wellness = week_wellness_map[cur_str]
+            elif cur_str > today_str:
+                wellness = {"date": cur_str}
+            else:
+                wellness = self._get_day_wellness(cur_str, allow_garmin=False)
 
             days_data.append({
                 "date": cur_str,
@@ -336,53 +397,24 @@ class DataManager:
                 activity_data["tss"] = round(float(activity_data["training_load"]))
                 changed = True
 
-        # 4. Attach per-interval telemetry (with intra-block decoupling & WORK/RECOVERY types) from Intervals.icu
-        if fetch_intervals and activity_data.get("icu_activity_id") and activity_data.get("icu_intervals") is None:
-            try:
-                ivs = self.intervals.get_activity_intervals(str(activity_data["icu_activity_id"]))
-                activity_data["icu_intervals"] = ivs
-                changed = True
-                # If max_power was missing, derive from intervals
-                if activity_data.get("max_power") is None and ivs:
-                    max_ps = [iv.get("max_power") for iv in ivs if iv.get("max_power")]
-                    if max_ps:
-                        activity_data["max_power"] = max(max_ps)
-            except Exception as e:
-                logger.warning(f"Error fetching Intervals intervals for {act_id_str}: {e}")
-
-        # 4b. Fetch full 1 Hz second-by-second streams to:
-        #     (a) enrich EVERY exact Garmin device lap with H1/H2 & intra-lap decoupling
-        #     (b) build the complete 1 Hz forensic `stream_profile` (MMP curve, surges, quartiles, biomechanics, HRR)
+        # 4 / 4b / 5 / 5b: Parallel enrichment of intervals, 1 Hz streams, planned workout, and season phase!
         splits_list = activity_data.get("splits") or []
+        needs_ivs = bool(fetch_intervals and activity_data.get("icu_activity_id") and activity_data.get("icu_intervals") is None)
         needs_lap_stream = bool(
             splits_list
             and activity_data.get("sport_type") in ("cycling", "running")
             and not any(s.get("stream_enriched") for s in splits_list)
         )
         needs_stream_profile = activity_data.get("stream_profile") is None
-        if fetch_intervals and activity_data.get("icu_activity_id") and (needs_lap_stream or needs_stream_profile):
-            try:
-                disc_th = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
-                stream_profile = self.intervals.enrich_splits_with_streams(
-                    icu_id=str(activity_data["icu_activity_id"]),
-                    splits=splits_list,
-                    sport_type=str(activity_data.get("sport_type") or "running"),
-                    icu_intervals=activity_data.get("icu_intervals"),
-                    disciplines_thresholds=disc_th,
-                )
-                if stream_profile:
-                    activity_data["stream_profile"] = stream_profile
-                    changed = True
-                elif needs_lap_stream:
-                    changed = True
-            except Exception as e:
-                logger.warning(f"Error enriching/analyzing streams for {act_id_str}: {e}")
+        needs_streams = bool(fetch_intervals and activity_data.get("icu_activity_id") and (needs_lap_stream or needs_stream_profile))
 
-        # 5. Attach matching planned workout context for the same day/sport (helps AI Coach recognize session intent)
         day_str = (activity_data.get("start_time") or "")[:10]
-        if not activity_data.get("planned_workout_context") and len(day_str) == 10:
+        needs_planned = bool(not activity_data.get("planned_workout_context") and len(day_str) == 10)
+        needs_season = bool(fetch_intervals and len(day_str) == 10 and not activity_data.get("season_phase"))
+
+        planned_match = None
+        if needs_planned:
             sport = activity_data.get("sport_type")
-            planned_match = None
             for _, wdata in self._week_cache.values():
                 for d in wdata.get("days", []):
                     if d.get("date") == day_str:
@@ -392,32 +424,86 @@ class DataManager:
                                 break
                 if planned_match:
                     break
-            if not planned_match:
+
+        if needs_ivs or needs_streams or (needs_planned and not planned_match) or needs_season:
+            icu_id_str = str(activity_data.get("icu_activity_id") or "")
+            disc_th = self.intervals.ensure_fresh_thresholds(max_age_seconds=300) if needs_streams else None
+
+            def _fetch_ivs():
                 try:
+                    return self.intervals.get_activity_intervals(icu_id_str)
+                except Exception as e:
+                    logger.warning(f"Error fetching Intervals intervals for {act_id_str}: {e}")
+                    return None
+
+            def _fetch_streams():
+                try:
+                    return self.intervals.enrich_splits_with_streams(
+                        icu_id=icu_id_str,
+                        splits=splits_list,
+                        sport_type=str(activity_data.get("sport_type") or "running"),
+                        icu_intervals=activity_data.get("icu_intervals"),
+                        disciplines_thresholds=disc_th,
+                    )
+                except Exception as e:
+                    logger.warning(f"Error enriching/analyzing streams for {act_id_str}: {e}")
+                    return None
+
+            def _fetch_planned():
+                try:
+                    sport = activity_data.get("sport_type")
                     evs = self.intervals.get_planned_events(day_str, day_str)
                     for pl in evs:
                         if not pl.get("is_note") and pl.get("sport_type") == sport:
-                            planned_match = pl
-                            break
+                            return pl
                 except Exception:
                     pass
-            if planned_match:
-                activity_data["planned_workout_context"] = {
-                    "name": planned_match.get("name", ""),
-                    "description": (planned_match.get("description") or "")[:800],
-                    "planned_load": planned_match.get("planned_load"),
-                }
-                changed = True
+                return None
 
-        # 5b. Attach live Intervals.icu weekly season phase context (e.g. 'Base 2 1/4', 'base 4/4') & daily notes
-        if fetch_intervals and len(day_str) == 10 and not activity_data.get("season_phase"):
-            try:
-                sp_ctx = self.intervals.get_season_phase_context(day_str)
-                if sp_ctx:
-                    activity_data["season_phase"] = sp_ctx
-                    changed = True
-            except Exception as e:
-                logger.warning(f"Error fetching season phase context for {act_id_str}: {e}")
+            def _fetch_season():
+                try:
+                    return self.intervals.get_season_phase_context(day_str)
+                except Exception as e:
+                    logger.warning(f"Error fetching season phase context for {act_id_str}: {e}")
+                    return None
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f_ivs = pool.submit(_fetch_ivs) if needs_ivs else None
+                f_str = pool.submit(_fetch_streams) if needs_streams else None
+                f_pln = pool.submit(_fetch_planned) if (needs_planned and not planned_match) else None
+                f_sea = pool.submit(_fetch_season) if needs_season else None
+
+                if f_ivs:
+                    ivs = f_ivs.result()
+                    if ivs is not None:
+                        activity_data["icu_intervals"] = ivs
+                        changed = True
+                        if activity_data.get("max_power") is None and ivs:
+                            max_ps = [iv.get("max_power") for iv in ivs if iv.get("max_power")]
+                            if max_ps:
+                                activity_data["max_power"] = max(max_ps)
+                if f_str:
+                    stream_profile = f_str.result()
+                    if stream_profile:
+                        activity_data["stream_profile"] = stream_profile
+                        changed = True
+                    elif needs_lap_stream:
+                        changed = True
+                if f_pln:
+                    planned_match = f_pln.result()
+                if f_sea:
+                    sp_ctx = f_sea.result()
+                    if sp_ctx:
+                        activity_data["season_phase"] = sp_ctx
+                        changed = True
+
+        if planned_match and not activity_data.get("planned_workout_context"):
+            activity_data["planned_workout_context"] = {
+                "name": planned_match.get("name", ""),
+                "description": (planned_match.get("description") or "")[:800],
+                "planned_load": planned_match.get("planned_load"),
+            }
+            changed = True
 
         return changed
 
@@ -696,21 +782,31 @@ class DataManager:
         except Exception:
             return {}
 
-    def get_activity_detail(self, activity_id: str, force_refresh_ai: bool = False) -> Dict[str, Any]:
+    def get_activity_detail(
+        self,
+        activity_id: str,
+        force_refresh_ai: bool = False,
+        include_ai: bool = True,
+    ) -> Dict[str, Any]:
         """Fetches full activity breakdown, 1 Hz stream forensic profile, live Intervals.icu
-        weekly season phase note, decoupling, and deep Gemini 3 Flash coach analysis.
-        Includes fast in-memory & disk caching with automatic schema upgrade.
+        weekly season phase note, Garmin gear, decoupling, and deep Gemini 3 Flash coach analysis.
+        When `include_ai=False` (fast mode for progressive modal open), returns full telemetry,
+        laps, decoupling, gear, and 1 Hz stream in ~1s if Gemini analysis is not yet cached,
+        setting `ai_pending=True` so the frontend fetches `/api/activity/{id}/ai-analysis`
+        asynchronously without blocking the UI!
         """
         act_id_str = str(activity_id)
 
-        # 0. Check in-memory cache (skip if user requested fresh AI regeneration)
+        # 0. Check in-memory cache
         if not force_refresh_ai and act_id_str in self._activity_cache:
             cached = self._activity_cache[act_id_str]
             if cached.get("_cache_version") == ACTIVITY_CACHE_SCHEMA_VERSION:
-                act_in_mem = cached.get("activity")
-                if isinstance(act_in_mem, dict) and act_in_mem.get("sport_type") in ("cycling", "running"):
-                    self._attach_activity_gear(act_in_mem, act_id_str, force_live=False)
-                return cached
+                has_ai = not cached.get("ai_pending")
+                if has_ai or not include_ai:
+                    act_in_mem = cached.get("activity")
+                    if isinstance(act_in_mem, dict) and act_in_mem.get("sport_type") in ("cycling", "running"):
+                        self._attach_activity_gear(act_in_mem, act_id_str, force_live=False)
+                    return cached
 
         # Check disk cache (upgrade cleanly if older schema, missing 1 Hz stream/season phase, or refresh requested)
         cache_file = ACTIVITY_CACHE_DIR / f"{act_id_str}.json"
@@ -730,35 +826,38 @@ class DataManager:
                     self.coach.api_key
                     and (cached.get("coach_analysis") or {}).get("source") != "gemini_ai"
                 )
-                needs_upgrade = (
-                    force_refresh_ai
-                    or cached.get("_cache_version") != ACTIVITY_CACHE_SCHEMA_VERSION
+                telemetry_incomplete = (
+                    cached.get("_cache_version") != ACTIVITY_CACHE_SCHEMA_VERSION
                     or (act_obj.get("sport_type") == "cycling" and act_obj.get("normalised_power") is None)
                     or act_obj.get("icu_intervals") is None
                     or (act_obj.get("icu_activity_id") and act_obj.get("stream_profile") is None)
                     or act_obj.get("season_phase") is None
-                    or ai_missing_llm
                     or (cached_splits and act_obj.get("sport_type") in ("cycling", "running") and not any(s.get("stream_enriched") for s in cached_splits))
                 )
+                needs_upgrade = force_refresh_ai or telemetry_incomplete or ai_missing_llm
+
                 if not needs_upgrade:
                     if isinstance(act_obj, dict) and act_obj.get("sport_type") in ("cycling", "running"):
                         prev_gear = act_obj.get("gear")
-                        new_gear = self._attach_activity_gear(act_obj, act_id_str, force_live=True)
+                        new_gear = self._attach_activity_gear(act_obj, act_id_str, force_live=(prev_gear is None))
                         if new_gear != prev_gear:
                             try:
                                 with open(cache_file, "w", encoding="utf-8") as wf:
                                     json.dump(cached, wf, ensure_ascii=False)
                             except Exception:
                                 pass
+                    cached["ai_pending"] = False
                     self._activity_cache[act_id_str] = cached
                     return cached
 
-                # If older cache lacks Garmin start_offset_seconds, refresh splits from Garmin first (handles pauses cleanly!)
+                # If older cache lacks Garmin start_offset_seconds, refresh splits from Garmin first
                 if needs_full_refetch:
                     try:
                         fresh_g = self.garmin.get_activity_details(activity_id)
                         if fresh_g and fresh_g.get("splits"):
                             act_obj["splits"] = fresh_g["splits"]
+                        if fresh_g and "gear" in fresh_g:
+                            act_obj["gear"] = fresh_g["gear"]
                     except Exception:
                         pass
 
@@ -767,16 +866,41 @@ class DataManager:
                     self.intervals._season_events_cache.clear()
                     act_obj["season_phase"] = None
 
-                # Upgrade cached record in-place with authoritative Intervals.icu NP/TSS/intervals/1Hz streams/season phase
-                self._enrich_activity_with_intervals(act_obj, fetch_intervals=True)
-                self._attach_activity_gear(act_obj, act_id_str, force_live=True)
+                # Parallel upgrade of telemetry, gear, wellness, and season phase
+                day_str = (act_obj.get("start_time") or "")[:10]
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    f_enr = pool.submit(self._enrich_activity_with_intervals, act_obj, True)
+                    f_gear = pool.submit(self._attach_activity_gear, act_obj, act_id_str, "gear" not in act_obj)
+                    f_well = pool.submit(self._get_day_wellness, day_str, True) if not cached.get("wellness") else None
+                    f_enr.result()
+                    f_gear.result()
+                    wellness = cached.get("wellness") or (f_well.result() if f_well else {})
+
                 disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
                 eff = self._compute_activity_efficiency(act_obj)
                 dec = calculate_decoupling_from_splits(act_obj.get("splits", []), act_obj.get("sport_type", "running"))
-                day_str = (act_obj.get("start_time") or "")[:10]
-                wellness = cached.get("wellness") or self._get_day_wellness(day_str)
                 season_phase = act_obj.get("season_phase") or self.intervals.get_season_phase_context(day_str)
                 act_obj["season_phase"] = season_phase
+
+                cached["activity"] = act_obj
+                cached["efficiency"] = eff
+                cached["decoupling"] = dec
+                cached["wellness"] = wellness
+                cached["season_phase"] = season_phase
+                cached["_cache_version"] = ACTIVITY_CACHE_SCHEMA_VERSION
+
+                # Fast two-phase return if AI needs generation and caller requested fast telemetry first
+                if not include_ai and (ai_missing_llm or force_refresh_ai) and self.coach.api_key:
+                    cached["ai_pending"] = True
+                    cached["coach_analysis"] = {
+                        "source": "pending",
+                        "content": "",
+                        "phase_name": season_phase.get("phase_name") if isinstance(season_phase, dict) else "",
+                        "analyzed_1hz": bool((act_obj.get("stream_profile") or {}).get("samples_1hz")),
+                    }
+                    self._activity_cache[act_id_str] = cached
+                    return cached
+
                 pmc_ctx = self._get_light_pmc_context()
                 coach_analysis = self.coach.analyze_workout(
                     workout_data=act_obj,
@@ -788,13 +912,8 @@ class DataManager:
                     pmc_context=pmc_ctx,
                     use_llm=True,
                 )
-                cached["activity"] = act_obj
-                cached["efficiency"] = eff
-                cached["decoupling"] = dec
-                cached["wellness"] = wellness
-                cached["season_phase"] = season_phase
                 cached["coach_analysis"] = coach_analysis
-                cached["_cache_version"] = ACTIVITY_CACHE_SCHEMA_VERSION
+                cached["ai_pending"] = False
                 self._activity_cache[act_id_str] = cached
                 try:
                     with open(cache_file, "w", encoding="utf-8") as wf:
@@ -805,15 +924,18 @@ class DataManager:
             except Exception:
                 pass
 
-        # 1. Try to get details from Garmin (unless it's explicitly an Intervals.icu ID)
+        # 1. Try to get details from Garmin (4-way parallel: activity + splits + hr_zones + gear!)
         activity_data = None
+        garmin_fetched_gear = False
         if not act_id_str.startswith("i"):
             try:
                 activity_data = self.garmin.get_activity_details(activity_id)
+                if activity_data is not None and "gear" in activity_data:
+                    garmin_fetched_gear = True
             except Exception as e:
                 logger.warning(f"Could not fetch activity {activity_id} from Garmin: {e}")
 
-        # 1b. If Garmin failed or unavailable (e.g. Render deploy), try Intervals.icu activity details
+        # 1b. If Garmin failed or unavailable, try Intervals.icu activity details
         if not activity_data:
             icu_id = act_id_str if act_id_str.startswith("i") else None
             if not icu_id:
@@ -842,31 +964,65 @@ class DataManager:
             if icu_id:
                 activity_data = self.intervals.get_activity_detail_by_id(icu_id)
 
-        # Fallback if activity not found directly in Garmin or Intervals.icu
         if not activity_data:
             activity_data = self._build_fallback_activity_details(activity_id)
 
-        self._enrich_activity_with_intervals(activity_data, fetch_intervals=True)
-        self._attach_activity_gear(activity_data, act_id_str, force_live=True)
-        disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
+        # Persist already-fetched Garmin gear immediately so we don't call Garmin gear twice!
+        if garmin_fetched_gear and activity_data.get("sport_type") in ("cycling", "running"):
+            now_g = time.time()
+            self._activity_gear_ts[act_id_str] = now_g
+            try:
+                g_store = self._load_gear_store()
+                g_store.setdefault("activities", {})[act_id_str] = activity_data.get("gear") or []
+                self._save_gear_store(g_store)
+            except Exception:
+                pass
 
+        # Parallel: Intervals enrichment (intervals + 1Hz streams + planned + season_phase), gear (if not yet fetched), wellness
+        day_str = (activity_data.get("start_time") or "")[:10]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_enr = pool.submit(self._enrich_activity_with_intervals, activity_data, True)
+            f_gear = None if garmin_fetched_gear else pool.submit(self._attach_activity_gear, activity_data, act_id_str, True)
+            f_well = pool.submit(self._get_day_wellness, day_str, True)
+
+            f_enr.result()
+            if f_gear:
+                f_gear.result()
+            wellness = f_well.result()
+
+        disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
         sport = activity_data.get("sport_type", "running")
 
-        # 2. Compute Efficiency Metrics (guaranteed consistent with weekly cards)
+        # 2. Compute Efficiency Metrics & Decoupling
         efficiency = self._compute_activity_efficiency(activity_data)
-
-        # 3. Compute Decoupling (Pw:HR or Pa:HR)
         splits = activity_data.get("splits", [])
         decoupling = calculate_decoupling_from_splits(splits, sport)
 
-        # 4. Get wellness context, season phase (Intervals.icu week note), and PMC snapshot
-        day_str = (activity_data.get("start_time") or "")[:10]
-        wellness = self._get_day_wellness(day_str)
         season_phase = activity_data.get("season_phase") or self.intervals.get_season_phase_context(day_str)
         activity_data["season_phase"] = season_phase
-        pmc_ctx = self._get_light_pmc_context()
+
+        # Fast two-phase return: send 100% of telemetry/laps/chart/decoupling/gear/1Hz profile NOW (~1s!)
+        if not include_ai and self.coach.api_key:
+            result = {
+                "_cache_version": ACTIVITY_CACHE_SCHEMA_VERSION,
+                "activity": activity_data,
+                "efficiency": efficiency,
+                "decoupling": decoupling,
+                "wellness": wellness,
+                "season_phase": season_phase,
+                "ai_pending": True,
+                "coach_analysis": {
+                    "source": "pending",
+                    "content": "",
+                    "phase_name": season_phase.get("phase_name") if isinstance(season_phase, dict) else "",
+                    "analyzed_1hz": bool((activity_data.get("stream_profile") or {}).get("samples_1hz")),
+                },
+            }
+            self._activity_cache[act_id_str] = result
+            return result
 
         # 5. Generate real second-by-second Coach AI Analysis (Gemini 3 Flash)
+        pmc_ctx = self._get_light_pmc_context()
         coach_analysis = self.coach.analyze_workout(
             workout_data=activity_data,
             efficiency_data=efficiency,
@@ -885,6 +1041,7 @@ class DataManager:
             "decoupling": decoupling,
             "wellness": wellness,
             "season_phase": season_phase,
+            "ai_pending": False,
             "coach_analysis": coach_analysis,
         }
 
@@ -897,6 +1054,76 @@ class DataManager:
             logger.warning(f"Could not save activity cache to disk: {e}")
 
         return result
+
+    def generate_activity_ai_analysis(self, activity_id: str, force_refresh: bool = False) -> Dict[str, Any]:
+        """Phase-2 endpoint: generates and caches the deep 1 Hz Gemini 3 Flash analysis using the
+        already-loaded activity telemetry, protected by a per-activity lock so duplicate calls coalesce.
+        """
+        act_id_str = str(activity_id)
+        lock = self._get_ai_lock(act_id_str)
+        with lock:
+            # Check if another thread already finished generating it while we waited
+            cached = self._activity_cache.get(act_id_str)
+            if (
+                not force_refresh
+                and isinstance(cached, dict)
+                and cached.get("_cache_version") == ACTIVITY_CACHE_SCHEMA_VERSION
+                and not cached.get("ai_pending")
+                and (cached.get("coach_analysis") or {}).get("source") == "gemini_ai"
+            ):
+                return {
+                    "status": "success",
+                    "coach_analysis": cached["coach_analysis"],
+                    "season_phase": cached.get("season_phase"),
+                    "ai_pending": False,
+                }
+
+            # Ensure telemetry is loaded (fast path if not yet in memory)
+            detail = self.get_activity_detail(act_id_str, force_refresh_ai=False, include_ai=False)
+            act_obj = detail.get("activity") or {}
+            day_str = (act_obj.get("start_time") or "")[:10]
+
+            if force_refresh:
+                self.intervals._season_events_cache.clear()
+                season_phase = self.intervals.get_season_phase_context(day_str)
+                act_obj["season_phase"] = season_phase
+                detail["season_phase"] = season_phase
+            else:
+                season_phase = detail.get("season_phase") or act_obj.get("season_phase") or self.intervals.get_season_phase_context(day_str)
+
+            disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
+            pmc_ctx = self._get_light_pmc_context()
+
+            coach_analysis = self.coach.analyze_workout(
+                workout_data=act_obj,
+                efficiency_data=detail.get("efficiency") or {},
+                decoupling_data=detail.get("decoupling") or {},
+                wellness_context=detail.get("wellness") or {},
+                disciplines_thresholds=disciplines_thresholds,
+                season_phase=season_phase,
+                pmc_context=pmc_ctx,
+                use_llm=True,
+            )
+
+            detail["coach_analysis"] = coach_analysis
+            detail["season_phase"] = season_phase
+            detail["ai_pending"] = False
+            detail["_cache_version"] = ACTIVITY_CACHE_SCHEMA_VERSION
+            self._activity_cache[act_id_str] = detail
+
+            cache_file = ACTIVITY_CACHE_DIR / f"{act_id_str}.json"
+            try:
+                with open(cache_file, "w", encoding="utf-8") as wf:
+                    json.dump(detail, wf, ensure_ascii=False)
+            except Exception as e:
+                logger.warning(f"Could not save AI analysis cache for {act_id_str}: {e}")
+
+            return {
+                "status": "success",
+                "coach_analysis": coach_analysis,
+                "season_phase": season_phase,
+                "ai_pending": False,
+            }
 
     def get_pmc_data(self, range_days: int = 90, force_refresh: bool = False) -> Dict[str, Any]:
         """Provides the Performance Management Chart data (CTL, ATL, TSB)
@@ -1235,18 +1462,37 @@ class DataManager:
         self._health_load_cache[range_days] = (time.time(), res)
         return res
 
-    def _get_day_wellness(self, day_str: str) -> Dict[str, Any]:
-        """Retrieves wellness for day (from Garmin or historical baseline)."""
-        # If today or yesterday, ask Garmin
-        if day_str >= (date.today() - timedelta(days=2)).strftime("%Y-%m-%d"):
+    def _get_day_wellness(self, day_str: str, allow_garmin: bool = True) -> Dict[str, Any]:
+        """Retrieves wellness for a day (cached 5 min; NEVER calls Garmin for future days!)."""
+        today_str = date.today().strftime("%Y-%m-%d")
+        if not day_str or day_str > today_str:
+            return {"date": day_str}
+
+        now = time.time()
+        cached = self._day_wellness_cache.get(day_str)
+        if cached and (now - cached[0]) < 300.0:
+            return cached[1]
+
+        # 1. For today / recent 2 days (never future!), try parallel Garmin wellness (0.35s)
+        if allow_garmin and day_str >= (date.today() - timedelta(days=2)).strftime("%Y-%m-%d"):
             try:
                 w = self.garmin.get_wellness_data(day_str)
-                if w.get("hrv_status") or w.get("resting_hr"):
+                if w.get("hrv_status") or w.get("resting_hr") or w.get("hrv_ms"):
+                    self._day_wellness_cache[day_str] = (now, w)
                     return w
             except Exception:
                 pass
 
-        # Check historical baseline values
+        # 2. Fast Intervals.icu wellness lookup for any past day
+        try:
+            w_map = self.intervals.get_wellness_range(day_str, day_str)
+            if day_str in w_map:
+                self._day_wellness_cache[day_str] = (now, w_map[day_str])
+                return w_map[day_str]
+        except Exception:
+            pass
+
+        # 3. Historical baseline fallback
         return {
             "date": day_str,
             "resting_hr": 37,

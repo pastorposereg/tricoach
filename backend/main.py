@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Query, Body
+from fastapi import FastAPI, HTTPException, Query, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -39,6 +41,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def add_static_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/") and request.query_params.get("v"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif path == "/static/sw.js":
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 
 # Shared Manager
 config = load_config()
@@ -47,17 +62,43 @@ dm = DataManager(config)
 
 @app.on_event("startup")
 def warm_cache_on_startup():
-    """Warms the week and PMC cache in background for sub-second page loads."""
+    """Warms current week, PMC, gear catalog, and latest completed workouts in parallel on startup."""
     def _warm():
         try:
-            logger.info("Warming cache for week and PMC in background...")
-            dm.get_week_view(0)
-            dm.get_pmc_data(90)
-            try:
-                dm.get_gear_catalog()
-            except Exception:
-                pass
-            logger.info("Cache warmed successfully.")
+            logger.info("Warming week, PMC, and gear cache in parallel...")
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_week = pool.submit(dm.get_week_view, 0)
+                f_pmc = pool.submit(dm.get_pmc_data, 90)
+                f_gear = pool.submit(dm.get_gear_catalog)
+                week_data = f_week.result()
+                f_pmc.result()
+                try:
+                    f_gear.result()
+                except Exception:
+                    pass
+            logger.info("Core caches warmed successfully.")
+
+            # Pre-warm the 2 most recent completed workouts of this week in background
+            # so opening today's/yesterday's workout is instantaneous (<50ms)!
+            completed_ids: List[str] = []
+            for d in reversed((week_data or {}).get("days") or []):
+                for act in reversed(d.get("completed") or []):
+                    aid = str(act.get("activity_id") or "")
+                    if aid and aid not in completed_ids:
+                        completed_ids.append(aid)
+                    if len(completed_ids) >= 2:
+                        break
+                if len(completed_ids) >= 2:
+                    break
+            # Pre-warm telemetry (laps, 1 Hz streams, gear & decoupling) for the 2 latest completed workouts
+            # without consuming Gemini RPM quota on startup!
+            for aid in completed_ids:
+                try:
+                    dm.get_activity_detail(aid, include_ai=False)
+                except Exception:
+                    pass
+            if completed_ids:
+                logger.info(f"Pre-warmed latest completed activities: {completed_ids}")
         except Exception as e:
             logger.warning(f"Error warming cache on startup: {e}")
 
@@ -107,17 +148,17 @@ class UpdateActivityGearRequest(BaseModel):
 # --- API Routes ---
 @app.get("/api/status")
 def get_status() -> Dict[str, Any]:
-    """Returns application status and connected integrations, keeping thresholds fresh."""
-    cfg = load_config()
-    
-    # Keep thresholds updated with Intervals.icu if connected
+    """Returns application status and connected integrations instantly (< 5ms),
+    refreshing Intervals.icu thresholds in background only if stale (> 10 min).
+    """
+    cfg = dm.config
     if cfg.intervals_connected and cfg.intervals_api_key:
-        try:
-            svc = IntervalsService(cfg)
-            svc.sync_athlete_thresholds(save=True)
-            cfg = load_config()
-        except Exception as e:
-            logger.warning(f"Background threshold sync error: {e}")
+        import time as _t
+        if (_t.time() - dm.intervals._last_threshold_sync_ts) >= 600:
+            threading.Thread(
+                target=lambda: dm.intervals.ensure_fresh_thresholds(max_age_seconds=600),
+                daemon=True,
+            ).start()
 
     # Check for active public tunnel URL (for remote mobile access without Wi-Fi)
     public_url = None
@@ -449,12 +490,26 @@ def update_activity_gear(activity_id: str, payload: UpdateActivityGearRequest):
 def get_activity_analysis(
     activity_id: str,
     refresh_ai: bool = Query(False, description="Force fresh 1 Hz & season-phase AI Coach regeneration"),
+    fast: bool = Query(False, description="Return full telemetry, chart, laps, decoupling & gear immediately (~1s) while AI loads asynchronously"),
 ):
     """Returns activity details, 1 Hz telemetry profile, decoupling calculation, and deep AI Coach evaluation."""
     try:
-        return dm.get_activity_detail(activity_id, force_refresh_ai=refresh_ai)
+        return dm.get_activity_detail(activity_id, force_refresh_ai=refresh_ai, include_ai=(not fast or refresh_ai))
     except Exception as e:
         logger.error(f"Error getting activity {activity_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/activity/{activity_id}/ai-analysis")
+def get_activity_ai_analysis(
+    activity_id: str,
+    refresh: bool = Query(False, description="Force fresh Gemini 3 Flash regeneration"),
+):
+    """Phase-2 async endpoint returning the deep 1 Hz + season-phase Gemini 3 Flash analysis."""
+    try:
+        return dm.generate_activity_ai_analysis(activity_id, force_refresh=refresh)
+    except Exception as e:
+        logger.error(f"Error generating AI analysis for {activity_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

@@ -12,6 +12,7 @@ import time
 from datetime import datetime, date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 import requests
+from requests.adapters import HTTPAdapter
 
 from .config import AppConfig, load_config, save_config
 
@@ -85,6 +86,11 @@ class IntervalsService:
         self._last_threshold_sync_ts: float = 0.0
         self._season_events_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
         self._races_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+        self._wellness_range_cache: Dict[str, Tuple[float, Dict[str, Dict[str, Any]]]] = {}
+        self._session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=12, pool_maxsize=24)
+        self._session.mount("https://", adapter)
+        self._session.mount("http://", adapter)
 
     def _get_auth_header(self) -> Dict[str, str]:
         if not self.config.intervals_api_key:
@@ -110,7 +116,7 @@ class IntervalsService:
         athlete_id = self._get_athlete_id()
         url = f"{INTERVALS_BASE_URL}/athlete/{athlete_id}"
         try:
-            resp = requests.get(url, headers=self._get_auth_header(), timeout=10)
+            resp = self._session.get(url, headers=self._get_auth_header(), timeout=10)
             if resp.status_code == 200:
                 data = resp.json()
                 self.config.intervals_connected = True
@@ -312,7 +318,7 @@ class IntervalsService:
         athlete_id = self._get_athlete_id()
         url = f"{INTERVALS_BASE_URL}/athlete/{athlete_id}"
         try:
-            resp = requests.get(url, headers=self._get_auth_header(), timeout=10)
+            resp = self._session.get(url, headers=self._get_auth_header(), timeout=10)
             if resp.status_code == 200:
                 data = resp.json()
                 self.config.intervals_connected = True
@@ -360,7 +366,7 @@ class IntervalsService:
         athlete_id = self._get_athlete_id()
         url = f"{INTERVALS_BASE_URL}/athlete/{athlete_id}/events/{event_id}"
         try:
-            resp = requests.get(url, headers=self._get_auth_header(), timeout=8)
+            resp = self._session.get(url, headers=self._get_auth_header(), timeout=8)
             if resp.status_code == 200:
                 return self._format_event_response(resp.json())
         except Exception as e:
@@ -387,7 +393,7 @@ class IntervalsService:
         cur_ev: Dict[str, Any] = {}
         time_suffix = "T00:00:00"
         try:
-            cur_resp = requests.get(url, headers=headers, timeout=8)
+            cur_resp = self._session.get(url, headers=headers, timeout=8)
             if cur_resp.status_code == 200:
                 cur_ev = cur_resp.json()
                 cur_start = str(cur_ev.get("start_date_local") or "")
@@ -408,7 +414,7 @@ class IntervalsService:
             return self._format_event_response(cur_ev) if cur_ev else None
 
         try:
-            resp = requests.put(url, headers=headers, json=payload, timeout=12)
+            resp = self._session.put(url, headers=headers, json=payload, timeout=12)
             if resp.status_code in (200, 201):
                 updated_ev = resp.json()
                 return self._format_event_response(updated_ev)
@@ -427,7 +433,7 @@ class IntervalsService:
         if not self.config.intervals_api_key or not icu_id:
             return []
         try:
-            ri = requests.get(
+            ri = self._session.get(
                 f"{INTERVALS_BASE_URL}/activity/{icu_id}/intervals",
                 headers=self._get_auth_header(),
                 timeout=10,
@@ -470,6 +476,58 @@ class IntervalsService:
             logger.warning(f"Error fetching Intervals.icu intervals for {icu_id}: {e}")
             return []
 
+    def get_wellness_range(self, oldest: str, newest: str, ttl_seconds: int = 180) -> Dict[str, Dict[str, Any]]:
+        """Fetches daily wellness (RHR, HRV, sleep, readiness) for a date range in ONE single
+        Intervals.icu API call (~0.2s), replacing dozens of sequential Garmin wellness calls.
+        """
+        if not self.config.intervals_api_key:
+            return {}
+        key = f"{oldest}:{newest}"
+        now = time.time()
+        cached = self._wellness_range_cache.get(key)
+        if cached and (now - cached[0]) < ttl_seconds:
+            return cached[1]
+        athlete_id = self._get_athlete_id()
+        try:
+            resp = self._session.get(
+                f"{INTERVALS_BASE_URL}/athlete/{athlete_id}/wellness",
+                headers=self._get_auth_header(),
+                params={"oldest": oldest, "newest": newest},
+                timeout=10,
+            )
+            if resp.status_code != 200:
+                return {}
+            raw = resp.json()
+            if not isinstance(raw, list):
+                return {}
+            by_day: Dict[str, Dict[str, Any]] = {}
+            for row in raw:
+                if not isinstance(row, dict):
+                    continue
+                ds = str(row.get("id") or "")[:10]
+                if len(ds) != 10:
+                    continue
+                sleep_secs = row.get("sleepSecs") or 0
+                hrv_v = row.get("hrv")
+                rhr_v = row.get("restingHR")
+                by_day[ds] = {
+                    "date": ds,
+                    "resting_hr": round(float(rhr_v)) if rhr_v is not None else None,
+                    "hrv_ms": round(float(hrv_v)) if hrv_v is not None else None,
+                    "hrv_last_night_avg": round(float(hrv_v)) if hrv_v is not None else None,
+                    "hrv_status": "BALANCED" if hrv_v else None,
+                    "sleep_hours": round(float(sleep_secs) / 3600.0, 2) if sleep_secs else None,
+                    "sleep_score": row.get("sleepScore"),
+                    "training_readiness_score": row.get("readiness"),
+                    "ctl": round(float(row["ctl"]), 1) if row.get("ctl") is not None else None,
+                    "atl": round(float(row["atl"]), 1) if row.get("atl") is not None else None,
+                }
+            self._wellness_range_cache[key] = (now, by_day)
+            return by_day
+        except Exception as e:
+            logger.debug(f"Error fetching Intervals.icu wellness range {oldest}..{newest}: {e}")
+            return {}
+
     def _fetch_raw_events_cached(self, oldest: str, newest: str, ttl_seconds: int = 300) -> List[Dict[str, Any]]:
         """Fetches raw Intervals.icu calendar events with short TTL caching."""
         if not self.config.intervals_api_key:
@@ -481,7 +539,7 @@ class IntervalsService:
             return cached[1]
         athlete_id = self._get_athlete_id()
         try:
-            resp = requests.get(
+            resp = self._session.get(
                 f"{INTERVALS_BASE_URL}/athlete/{athlete_id}/events",
                 headers=self._get_auth_header(),
                 params={"oldest": oldest, "newest": newest},
@@ -1304,7 +1362,7 @@ class IntervalsService:
 
         try:
             stream_types = "time,watts,heartrate,velocity_smooth,cadence,altitude,torque,respiration,stance_time,vertical_oscillation,vertical_ratio,step_length"
-            rs = requests.get(
+            rs = self._session.get(
                 f"{INTERVALS_BASE_URL}/activity/{icu_id}/streams.json?types={stream_types}",
                 headers=self._get_auth_header(),
                 timeout=15,
@@ -1416,7 +1474,7 @@ class IntervalsService:
         athlete_id = self._get_athlete_id()
         url = f"{INTERVALS_BASE_URL}/athlete/{athlete_id}/activities?oldest={oldest}&newest={newest}"
         try:
-            resp = requests.get(url, headers=self._get_auth_header(), timeout=12)
+            resp = self._session.get(url, headers=self._get_auth_header(), timeout=12)
             if resp.status_code == 200:
                 raw_acts = resp.json()
                 results = []
@@ -1461,7 +1519,7 @@ class IntervalsService:
             return None
         headers = self._get_auth_header()
         try:
-            r = requests.get(f"{INTERVALS_BASE_URL}/activity/{icu_id}", headers=headers, timeout=10)
+            r = self._session.get(f"{INTERVALS_BASE_URL}/activity/{icu_id}", headers=headers, timeout=10)
             if r.status_code != 200:
                 return None
             a = r.json()
@@ -1527,7 +1585,7 @@ class IntervalsService:
             "description": description or ""
         }
         try:
-            resp = requests.post(url, headers=self._get_auth_header(), json=payload, timeout=10)
+            resp = self._session.post(url, headers=self._get_auth_header(), json=payload, timeout=10)
             if resp.status_code in (200, 201):
                 ev = resp.json()
                 return {
@@ -1549,7 +1607,7 @@ class IntervalsService:
         athlete_id = self._get_athlete_id()
         url = f"{INTERVALS_BASE_URL}/athlete/{athlete_id}/events/{event_id}"
         try:
-            resp = requests.delete(url, headers=self._get_auth_header(), timeout=10)
+            resp = self._session.delete(url, headers=self._get_auth_header(), timeout=10)
             return resp.status_code in (200, 204)
         except Exception as e:
             logger.error(f"Error deleting event {event_id} in Intervals: {e}")
@@ -1563,7 +1621,7 @@ class IntervalsService:
             if not self.config.intervals_api_key:
                 return self._generate_fallback_planned_events(oldest, newest)
 
-            resp = requests.get(url, headers=self._get_auth_header(), timeout=10)
+            resp = self._session.get(url, headers=self._get_auth_header(), timeout=10)
             if resp.status_code == 200:
                 events = resp.json()
                 planned = []
@@ -1602,7 +1660,7 @@ class IntervalsService:
             if not self.config.intervals_api_key:
                 return []
 
-            resp = requests.get(url, headers=self._get_auth_header(), timeout=10)
+            resp = self._session.get(url, headers=self._get_auth_header(), timeout=10)
             if resp.status_code == 200:
                 data = resp.json()
                 results = []
