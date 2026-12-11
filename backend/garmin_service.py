@@ -240,6 +240,14 @@ class GarminService:
                 except Exception as swim_err:
                     logger.warning(f"Could not parse swim details for {activity_id}: {swim_err}")
 
+            # If cycling or running, fetch assigned Garmin Connect gear (shoes / bikes with accumulated km)
+            assigned_gear: List[Dict[str, Any]] = []
+            if sport_type in ("cycling", "running"):
+                try:
+                    assigned_gear = self.get_activity_gear(str(activity_id))
+                except Exception as gear_err:
+                    logger.debug(f"Could not fetch gear for activity {activity_id}: {gear_err}")
+
             return {
                 "activity_id": str(activity_id),
                 "name": activity_name,
@@ -265,6 +273,7 @@ class GarminService:
                 "avg_bike_cadence": summary.get("averageBikeCadenceInRevPerMinute"),
                 "avg_swim_swolf": summary.get("averageSwolf"),
                 "avg_swim_strokes": summary.get("averageStrokes"),
+                "gear": assigned_gear,
                 "splits": splits,
                 "hr_zones": hr_zones,
                 "swim_intervals": swim_intervals,
@@ -480,6 +489,157 @@ class GarminService:
             pass
 
         return wellness
+
+    # =========================================================================
+    # GARMIN CONNECT GEAR MANAGEMENT (Shoes & Bikes)
+    # =========================================================================
+    @staticmethod
+    def _normalize_gear_item(raw: Dict[str, Any]) -> Dict[str, Any]:
+        """Normalizes a Garmin Connect gear item (v2 or v1 schema) into a consistent dict."""
+        uuid_raw = str(raw.get("uuid") or "").strip()
+        uuid_clean = uuid_raw.replace("-", "").lower()
+
+        raw_type = str(raw.get("gearType") or raw.get("gearTypeName") or "").strip().upper()
+        if "SHOE" in raw_type:
+            gear_type = "shoes"
+        elif "BIKE" in raw_type or "CYCL" in raw_type:
+            gear_type = "bike"
+        else:
+            gear_type = "other"
+
+        # Build clean display name matching Garmin Connect
+        custom_name = (raw.get("name") or raw.get("displayName") or "").strip()
+        custom_mm = (raw.get("customMakeModel") or "").strip()
+        brand = (raw.get("brand") or raw.get("gearMakeName") or "").strip()
+        model = (raw.get("model") or raw.get("gearModelName") or "").strip()
+        if brand.lower() in ("other", "unknown"):
+            brand = ""
+        if model.lower() in ("unknown shoes", "unknown bike", "other", "unknown"):
+            model = ""
+
+        if custom_name:
+            display_name = custom_name
+        elif custom_mm:
+            display_name = custom_mm
+        elif brand and model:
+            display_name = model if model.lower().startswith(brand.lower()) else f"{brand} {model}"
+        else:
+            display_name = brand or model or "Equipo Garmin"
+
+        dist_m = float(raw.get("distanceUsedMeters") or raw.get("totalDistance") or 0.0)
+        max_m = float(raw.get("maxUsageDistanceMeters") or raw.get("maximumMeters") or 0.0)
+        status = str(raw.get("status") or raw.get("gearStatusName") or "ACTIVE").strip().upper()
+
+        return {
+            "uuid": uuid_raw or uuid_clean,
+            "uuid_clean": uuid_clean,
+            "name": display_name,
+            "brand": brand or None,
+            "model": model or None,
+            "gear_type": gear_type,
+            "status": status,
+            "distance_meters": round(dist_m, 1),
+            "distance_km": round(dist_m / 1000.0, 1),
+            "max_distance_km": round(max_m / 1000.0, 1) if max_m > 0 else None,
+            "activities_count": raw.get("numActivitiesLinked"),
+            "first_use_date": raw.get("firstUseDate") or (str(raw.get("dateBegin") or "")[:10] or None),
+        }
+
+    def get_gear_catalog(self, include_retired: bool = False) -> List[Dict[str, Any]]:
+        """Fetches all gear (shoes, bikes, etc.) configured in Garmin Connect with live accumulated km."""
+        client = self.get_client()
+        statuses = ["ACTIVE", "RETIRED"] if include_retired else ["ACTIVE"]
+        try:
+            raw_list = client.get_gear_list(start=0, limit=100, gear_statuses=statuses)
+            if not isinstance(raw_list, list):
+                raw_list = []
+            items = [self._normalize_gear_item(g) for g in raw_list if isinstance(g, dict) and g.get("uuid")]
+            items.sort(key=lambda x: (0 if x["status"] == "ACTIVE" else 1, x["gear_type"], -x["distance_km"]))
+            return items
+        except Exception as e:
+            logger.warning(f"Error fetching Garmin gear catalog: {e}")
+            return []
+
+    def get_activity_gear(self, activity_id: str) -> List[Dict[str, Any]]:
+        """Fetches the gear currently assigned to a Garmin activity (with live accumulated km)."""
+        client = self.get_client()
+        act_id_clean = str(activity_id).strip()
+        if not act_id_clean.isdigit():
+            return []
+        try:
+            raw_v2 = client.get_activity_gear_v2(act_id_clean)
+            if isinstance(raw_v2, list):
+                return [self._normalize_gear_item(g) for g in raw_v2 if isinstance(g, dict) and g.get("uuid")]
+        except Exception as e:
+            logger.debug(f"get_activity_gear_v2 failed for {act_id_clean}, trying v1: {e}")
+
+        # Fallback to v1 endpoint + gear stats
+        try:
+            raw_v1 = client.get_activity_gear(act_id_clean)
+            if isinstance(raw_v1, list):
+                out = []
+                for g in raw_v1:
+                    if not isinstance(g, dict) or not g.get("uuid"):
+                        continue
+                    item = self._normalize_gear_item(g)
+                    try:
+                        st = client.get_gear_stats(item["uuid_clean"])
+                        if isinstance(st, dict) and st.get("totalDistance") is not None:
+                            dist_m = float(st["totalDistance"])
+                            item["distance_meters"] = round(dist_m, 1)
+                            item["distance_km"] = round(dist_m / 1000.0, 1)
+                    except Exception:
+                        pass
+                    out.append(item)
+                return out
+        except Exception as e:
+            logger.warning(f"Error fetching activity gear for {act_id_clean}: {e}")
+        return []
+
+    def set_activity_gear(self, activity_id: str, target_gear_uuids: List[str]) -> Dict[str, Any]:
+        """Links/unlinks gear on a Garmin Connect activity so it matches target_gear_uuids exactly,
+        then returns refreshed assigned gear & catalog with updated accumulated km.
+        """
+        client = self.get_client()
+        act_id_clean = str(activity_id).strip()
+        if not act_id_clean.isdigit():
+            raise ValueError(f"ID de actividad de Garmin inválido: {activity_id}")
+
+        current = self.get_activity_gear(act_id_clean)
+        current_by_clean = {g["uuid_clean"]: g for g in current if g.get("uuid_clean")}
+        target_clean_list = []
+        for u in target_gear_uuids or []:
+            uc = str(u or "").strip().replace("-", "").lower()
+            if uc and uc not in target_clean_list:
+                target_clean_list.append(uc)
+        target_set = set(target_clean_list)
+
+        # Unlink removed gear
+        for old_u in list(current_by_clean.keys()):
+            if old_u not in target_set:
+                client.remove_gear_from_activity(old_u, act_id_clean)
+
+        # Link newly added gear
+        for new_u in target_clean_list:
+            if new_u not in current_by_clean:
+                client.add_gear_to_activity(new_u, act_id_clean)
+
+        # Re-fetch fresh live gear & catalog from Garmin Connect so km totals update immediately
+        updated_gear = self.get_activity_gear(act_id_clean)
+        catalog = self.get_gear_catalog(include_retired=False)
+
+        # Ensure updated_gear reflects target_set even if Garmin v2 has brief propagation lag
+        if len(updated_gear) != len(target_clean_list) and catalog:
+            cat_map = {g["uuid_clean"]: g for g in catalog}
+            rebuilt = [cat_map[uc] for uc in target_clean_list if uc in cat_map]
+            if rebuilt or not target_clean_list:
+                updated_gear = rebuilt
+
+        return {
+            "assigned_gear": updated_gear,
+            "catalog": catalog,
+            "garmin_synced": True,
+        }
 
     @staticmethod
     def _map_sport_type(activity_type: str) -> str:

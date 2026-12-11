@@ -869,6 +869,13 @@ async function openActivityModal(activityId) {
   if (!modal || !content) return;
 
   modal.classList.remove('hidden');
+  state.activityGearPanelOpen = false;
+  state.showAllGearInPicker = false;
+  const gearBtn = document.getElementById('btn-activity-gear');
+  if (gearBtn) {
+    gearBtn.classList.add('hidden');
+    gearBtn.classList.remove('bg-sky-100', 'text-[#0284c7]', 'border-sky-300');
+  }
 
   // 1. Instant Cache hit (< 1ms)
   if (!state.activityDetailCache) state.activityDetailCache = {};
@@ -988,6 +995,290 @@ async function regenerateActivityAnalysis(activityId) {
   }
 }
 window.regenerateActivityAnalysis = regenerateActivityAnalysis;
+
+// ==========================================
+// Garmin Connect Gear Selector & Header Display (Cycling & Running)
+// ==========================================
+function formatGearKm(km) {
+  if (km === undefined || km === null || isNaN(Number(km))) return '0 km';
+  return `${Number(km).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
+}
+
+function getGearShoeIcon(size = 'sm') {
+  const dim = size === 'lg' ? 'w-6 h-6' : (size === 'md' ? 'w-5 h-5' : (size === 'xs' ? 'w-3.5 h-3.5' : 'w-4 h-4'));
+  // Distinct minimalist racing shoe silhouette (curved rocker sole + sculpted collar + 3 laces)
+  return `<svg class="${dim} inline-block shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.5c0-1.2.4-2.8 1.2-4.6l1.3-2.9c.3-.6 1-.8 1.5-.4 1 .9 2.3 1.4 3.6 1.2 1.3-.2 2.4-1 3.1-2.1.3-.5 1-.6 1.5-.2l3.8 3.2c1.4 1.1 3.2 1.7 4 2.5.4.4.5 1.1.3 1.8-.3 1.1-1.3 2-2.8 2.2-3.4.5-8.4.6-13.2.4-2.4-.1-4.3-.3-4.3-1.1Z"/><path d="M2.2 15.2c4.4.6 9.8.6 14.8.1 2.2-.2 4-.7 5.2-1.4"/><path d="M12.6 8.8l1.6-1.2"/><path d="M14.6 10.4l1.6-1.2"/><path d="M16.6 12l1.4-1"/></svg>`;
+}
+window.getGearShoeIcon = getGearShoeIcon;
+
+function renderAssignedGearUnderHeader(act) {
+  if (!act || !['cycling', 'running'].includes(act.sport_type)) return '';
+  const gearList = Array.isArray(act.gear) ? act.gear : [];
+  if (gearList.length === 0) return '';
+
+  const pillsHtml = gearList.map(g => {
+    const isBike = g.gear_type === 'bike';
+    const isShoe = g.gear_type === 'shoes';
+    const iconHtml = isBike
+      ? `<span class="text-[#d97706] inline-flex items-center">${getSportIcon('cycling', 'sm')}</span>`
+      : (isShoe
+          ? `<span class="text-[#059669] inline-flex items-center">${getGearShoeIcon('sm')}</span>`
+          : `<span class="text-slate-500 inline-flex items-center">${getGearShoeIcon('sm')}</span>`);
+    const safeName = String(g.name || 'Equipo').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const kmStr = formatGearKm(g.distance_km);
+    const pillTone = isBike
+      ? 'bg-amber-50/70 border-amber-200/80 hover:border-amber-300'
+      : 'bg-emerald-50/70 border-emerald-200/80 hover:border-emerald-300';
+
+    return `
+      <button type="button" onclick="toggleActivityGearPanel()" title="Cambiar equipo asignado"
+              class="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border ${pillTone} text-xs transition-colors shadow-2xs">
+        ${iconHtml}
+        <span class="font-semibold text-slate-800">${safeName}</span>
+        <span class="text-[11px] font-mono text-slate-600 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200/80">${kmStr}</span>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div id="activity-assigned-gear-row" class="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
+      ${pillsHtml}
+    </div>
+  `;
+}
+
+async function fetchGearCatalog(forceRefresh = false) {
+  if (!forceRefresh && Array.isArray(state.gearCatalog) && state.gearCatalog.length > 0) {
+    return state.gearCatalog;
+  }
+  const res = await fetch(`/api/gear${forceRefresh ? '?refresh=true' : ''}`);
+  if (!res.ok) throw new Error('No se pudo cargar el equipo de Garmin Connect');
+  const data = await res.json();
+  state.gearCatalog = Array.isArray(data.gear) ? data.gear : [];
+  return state.gearCatalog;
+}
+
+function updateGearButtonAppearance() {
+  const btn = document.getElementById('btn-activity-gear');
+  if (!btn) return;
+  if (state.activityGearPanelOpen) {
+    btn.classList.add('bg-sky-100', 'text-[#0284c7]', 'border-sky-300');
+  } else {
+    btn.classList.remove('bg-sky-100', 'text-[#0284c7]', 'border-sky-300');
+  }
+}
+
+async function toggleActivityGearPanel(forceState) {
+  const panel = document.getElementById('activity-gear-panel');
+  if (!panel) return;
+  const willShow = typeof forceState === 'boolean' ? forceState : panel.classList.contains('hidden');
+  state.activityGearPanelOpen = willShow;
+  updateGearButtonAppearance();
+
+  if (!willShow) {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  panel.classList.remove('hidden');
+  const listEl = document.getElementById('activity-gear-list');
+  if (listEl && (!Array.isArray(state.gearCatalog) || state.gearCatalog.length === 0)) {
+    listEl.innerHTML = `
+      <div class="flex items-center gap-2 py-3 text-xs text-slate-500">
+        <svg class="w-4 h-4 animate-spin text-[#0284c7]" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+        <span>Cargando tu equipo desde Garmin Connect...</span>
+      </div>
+    `;
+  }
+
+  try {
+    await fetchGearCatalog(false);
+    renderActivityGearPickerList();
+  } catch (err) {
+    console.error('Error loading Garmin gear catalog:', err);
+    if (listEl) {
+      listEl.innerHTML = `<div class="text-xs text-rose-600 py-2">No se pudo cargar el equipo de Garmin Connect.</div>`;
+    }
+  }
+}
+window.toggleActivityGearPanel = toggleActivityGearPanel;
+
+async function refreshGearCatalog() {
+  const statusEl = document.getElementById('activity-gear-status');
+  if (statusEl) statusEl.innerHTML = `<span class="text-sky-700">Actualizando desde Garmin Connect...</span>`;
+  try {
+    await fetchGearCatalog(true);
+    renderActivityGearPickerList();
+    if (statusEl) statusEl.innerHTML = `<span class="text-emerald-700">Lista actualizada desde Garmin Connect</span>`;
+  } catch (err) {
+    if (statusEl) statusEl.innerHTML = `<span class="text-rose-600">Error al actualizar lista</span>`;
+  }
+}
+window.refreshGearCatalog = refreshGearCatalog;
+
+function toggleShowAllGear() {
+  state.showAllGearInPicker = !state.showAllGearInPicker;
+  renderActivityGearPickerList();
+}
+window.toggleShowAllGear = toggleShowAllGear;
+
+function renderActivityGearPickerList() {
+  const listEl = document.getElementById('activity-gear-list');
+  const toggleAllBtn = document.getElementById('btn-toggle-all-gear');
+  const act = state.currentModalActivity;
+  if (!listEl || !act) return;
+
+  const catalog = Array.isArray(state.gearCatalog) ? state.gearCatalog : [];
+  const assigned = Array.isArray(act.gear) ? act.gear : [];
+  const assignedCleanSet = new Set(assigned.map(g => String(g.uuid_clean || g.uuid || '').replace(/-/g, '').toLowerCase()));
+
+  const expectedType = act.sport_type === 'cycling' ? 'bike' : 'shoes';
+  const filtered = state.showAllGearInPicker
+    ? catalog
+    : catalog.filter(g => g.gear_type === expectedType || assignedCleanSet.has(g.uuid_clean));
+
+  if (toggleAllBtn) {
+    toggleAllBtn.textContent = state.showAllGearInPicker
+      ? (expectedType === 'bike' ? 'Solo bicicletas' : 'Solo zapatillas')
+      : `Ver todo el equipo (${catalog.length})`;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="text-xs text-slate-500 py-2">No se encontró equipo activo de este tipo en Garmin Connect.</div>`;
+    return;
+  }
+
+  const rowsHtml = filtered.map(g => {
+    const cleanId = String(g.uuid_clean || g.uuid || '').replace(/-/g, '').toLowerCase();
+    const isSelected = assignedCleanSet.has(cleanId);
+    const isBike = g.gear_type === 'bike';
+    const iconHtml = isBike
+      ? `<span class="text-[#d97706]">${getSportIcon('cycling', 'sm')}</span>`
+      : `<span class="text-[#059669]">${getGearShoeIcon('sm')}</span>`;
+    const safeName = String(g.name || 'Equipo').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const kmStr = formatGearKm(g.distance_km);
+    const maxKmHint = (g.max_distance_km && g.max_distance_km > 0 && g.max_distance_km < 50000)
+      ? `<span class="text-[10px] text-slate-400 font-mono">/ ${Number(g.max_distance_km).toLocaleString('es-ES', { maximumFractionDigits: 0 })} km</span>`
+      : '';
+
+    const rowCls = isSelected
+      ? 'bg-sky-50 border-sky-300 ring-1 ring-sky-200'
+      : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300';
+
+    return `
+      <button type="button" onclick="selectActivityGear('${act.activity_id}', '${g.uuid}')"
+              class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border ${rowCls} text-left transition-all">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${isSelected ? 'bg-[#0284c7] border-[#0284c7] text-white' : 'border-slate-300 bg-white'}">
+            ${isSelected ? '<svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>' : ''}
+          </span>
+          ${iconHtml}
+          <span class="text-xs font-semibold text-slate-800 truncate">${safeName}</span>
+        </div>
+        <div class="flex items-baseline gap-1 shrink-0">
+          <span class="text-xs font-mono font-semibold text-slate-700">${kmStr}</span>
+          ${maxKmHint}
+        </div>
+      </button>
+    `;
+  }).join('');
+
+  listEl.innerHTML = `<div class="space-y-1.5">${rowsHtml}</div>`;
+}
+
+async function selectActivityGear(activityId, gearUuid) {
+  const act = state.currentModalActivity;
+  const statusEl = document.getElementById('activity-gear-status');
+  const listEl = document.getElementById('activity-gear-list');
+  if (!act) return;
+
+  const targetClean = String(gearUuid || '').replace(/-/g, '').toLowerCase();
+  const catalog = Array.isArray(state.gearCatalog) ? state.gearCatalog : [];
+  const clickedItem = catalog.find(g => String(g.uuid_clean || g.uuid || '').replace(/-/g, '').toLowerCase() === targetClean);
+  const clickedType = clickedItem ? clickedItem.gear_type : (act.sport_type === 'cycling' ? 'bike' : 'shoes');
+
+  const currentAssigned = Array.isArray(act.gear) ? act.gear : [];
+  const isAlreadyAssigned = currentAssigned.some(g => String(g.uuid_clean || g.uuid || '').replace(/-/g, '').toLowerCase() === targetClean);
+
+  let nextUuids = [];
+  if (isAlreadyAssigned) {
+    // Clicking already-selected gear unassigns it
+    nextUuids = currentAssigned
+      .filter(g => String(g.uuid_clean || g.uuid || '').replace(/-/g, '').toLowerCase() !== targetClean)
+      .map(g => g.uuid);
+  } else {
+    // Replace any gear of the same type (e.g. swap shoes or swap bike), keep gear of other types if any
+    nextUuids = currentAssigned
+      .filter(g => g.gear_type !== clickedType)
+      .map(g => g.uuid);
+    nextUuids.push(gearUuid);
+  }
+
+  if (listEl) listEl.classList.add('opacity-60', 'pointer-events-none');
+  if (statusEl) {
+    statusEl.innerHTML = `
+      <span class="inline-flex items-center gap-1.5 text-sky-700 font-medium">
+        <svg class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+        Guardando equipo en Garmin Connect y en la app...
+      </span>
+    `;
+  }
+
+  try {
+    const res = await fetch(`/api/activity/${activityId}/gear`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gear_uuids: nextUuids }),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.detail || 'Error al guardar equipo');
+
+    // Update catalog & assigned gear across caches
+    if (Array.isArray(payload.catalog) && payload.catalog.length > 0) {
+      state.gearCatalog = payload.catalog;
+    }
+    const newGear = Array.isArray(payload.gear) ? payload.gear : [];
+    act.gear = newGear;
+    if (state.activityDetailCache && state.activityDetailCache[activityId]?.activity) {
+      state.activityDetailCache[activityId].activity.gear = newGear;
+    }
+
+    // Also update accumulated km on any other cached activities in memory
+    if (Array.isArray(state.gearCatalog) && state.activityDetailCache) {
+      const catByClean = {};
+      state.gearCatalog.forEach(item => { catByClean[item.uuid_clean] = item; });
+      Object.values(state.activityDetailCache).forEach(det => {
+        if (det?.activity && Array.isArray(det.activity.gear)) {
+          det.activity.gear = det.activity.gear.map(g => catByClean[g.uuid_clean] || g);
+        }
+      });
+    }
+
+    // Re-render header assigned gear row in-place without flashing the whole modal
+    const headerBox = document.getElementById('activity-modal-header');
+    if (headerBox) {
+      const oldRow = document.getElementById('activity-assigned-gear-row');
+      if (oldRow) oldRow.remove();
+      const newHtml = renderAssignedGearUnderHeader(act);
+      if (newHtml) headerBox.insertAdjacentHTML('beforeend', newHtml);
+    }
+
+    renderActivityGearPickerList();
+    if (statusEl) {
+      statusEl.innerHTML = payload.garmin_synced
+        ? `<span class="text-emerald-700 font-semibold">✓ ${payload.message}</span>`
+        : `<span class="text-amber-700 font-semibold">${payload.message}</span>`;
+    }
+  } catch (err) {
+    console.error('Error assigning gear:', err);
+    if (statusEl) {
+      statusEl.innerHTML = `<span class="text-rose-600 font-semibold">Error: ${err.message}</span>`;
+    }
+  } finally {
+    if (listEl) listEl.classList.remove('opacity-60', 'pointer-events-none');
+  }
+}
+window.selectActivityGear = selectActivityGear;
 
 // ==========================================
 // Device Laps & Timeline Visualization Helpers
@@ -1658,30 +1949,76 @@ function renderActivityModalContent(data) {
     `;
   }
 
-  content.innerHTML = `
-    <!-- Header (padded right so close X never overlaps duration/TSS) -->
-    <div class="flex items-start justify-between gap-3 pr-12 sm:pr-14 pb-4 mb-4 border-b border-slate-200">
-      <div class="min-w-0">
-        <div class="flex items-center gap-2 mb-1 flex-wrap">
-          ${getSportBadge(act.sport_type, 'md')}
-          <h2 class="text-lg font-bold text-slate-900">${act.name}</h2>
-          ${data._isLoading ? `
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-50 text-sky-700 border border-sky-200 flex items-center gap-1">
-              <svg class="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
-              Sincronizando telemetría...
-            </span>
-          ` : ''}
+  const isBikeOrRun = act.sport_type === 'cycling' || act.sport_type === 'running';
+  state.currentModalActivity = act;
+
+  // Show/hide top-right minimalist shoe gear button (ONLY on cycling & running)
+  const gearBtnEl = document.getElementById('btn-activity-gear');
+  if (gearBtnEl) {
+    gearBtnEl.classList.toggle('hidden', !isBikeOrRun);
+    updateGearButtonAppearance();
+  }
+
+  const assignedGearUnderHeaderHtml = renderAssignedGearUnderHeader(act);
+  const gearPickerPanelHtml = isBikeOrRun ? `
+    <div id="activity-gear-panel" class="${state.activityGearPanelOpen ? '' : 'hidden'} mb-5 p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 shadow-2xs space-y-2.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2">
+          <span class="text-[#0284c7]">${getGearShoeIcon('sm')}</span>
+          <span class="text-xs font-bold text-slate-900">Equipo Garmin Connect (${act.sport_type === 'cycling' ? 'Bicicletas' : 'Zapatillas'})</span>
         </div>
-        <span class="text-xs text-slate-500 font-mono">${act.start_time || ''}</span>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-toggle-all-gear" onclick="toggleShowAllGear()"
+                  class="text-[11px] text-slate-600 hover:text-slate-900 underline decoration-dotted">
+            Ver todo el equipo
+          </button>
+          <button type="button" onclick="refreshGearCatalog()" title="Actualizar lista y km desde Garmin Connect"
+                  class="p-1 rounded hover:bg-sky-100 text-sky-700 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          </button>
+          <button type="button" onclick="toggleActivityGearPanel(false)" title="Cerrar selector"
+                  class="p-1 rounded hover:bg-sky-100 text-slate-500 hover:text-slate-800 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
-      <div class="text-right shrink-0">
-        <div class="flex items-baseline justify-end gap-2">
-          <span class="text-lg font-mono font-bold text-slate-900 whitespace-nowrap">${durMins} min</span>
-          ${tssVal !== null ? `<span class="text-xs font-mono font-bold text-[#d97706] bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded whitespace-nowrap">${tssVal} TSS</span>` : ''}
-        </div>
-        ${distDisplay ? `<span class="text-xs text-slate-500 block font-mono mt-0.5">${distDisplay}</span>` : ''}
+      <div id="activity-gear-list"></div>
+      <div id="activity-gear-status" class="text-[11px] text-slate-500 min-h-[16px]">
+        Pulsa sobre un equipo para asignarlo o desmarcarlo en Garmin Connect y en la app.
       </div>
     </div>
+  ` : '';
+
+  content.innerHTML = `
+    <!-- Header (padded right so close X and gear button never overlap duration/TSS) -->
+    <div id="activity-modal-header" class="pb-4 mb-4 border-b border-slate-200">
+      <div class="flex items-start justify-between gap-3 ${isBikeOrRun ? 'pr-20 sm:pr-24' : 'pr-12 sm:pr-14'}">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 mb-1 flex-wrap">
+            ${getSportBadge(act.sport_type, 'md')}
+            <h2 class="text-lg font-bold text-slate-900">${act.name}</h2>
+            ${data._isLoading ? `
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-50 text-sky-700 border border-sky-200 flex items-center gap-1">
+                <svg class="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+                Sincronizando telemetría...
+              </span>
+            ` : ''}
+          </div>
+          <span class="text-xs text-slate-500 font-mono">${act.start_time || ''}</span>
+        </div>
+        <div class="text-right shrink-0">
+          <div class="flex items-baseline justify-end gap-2">
+            <span class="text-lg font-mono font-bold text-slate-900 whitespace-nowrap">${durMins} min</span>
+            ${tssVal !== null ? `<span class="text-xs font-mono font-bold text-[#d97706] bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded whitespace-nowrap">${tssVal} TSS</span>` : ''}
+          </div>
+          ${distDisplay ? `<span class="text-xs text-slate-500 block font-mono mt-0.5">${distDisplay}</span>` : ''}
+        </div>
+      </div>
+      ${assignedGearUnderHeaderHtml}
+    </div>
+
+    <!-- Collapsible Garmin Gear Selector Panel (Cycling & Running) -->
+    ${gearPickerPanelHtml}
 
     <!-- Core Metrics Grid -->
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -1818,6 +2155,11 @@ function renderActivityModalContent(data) {
       </form>
     </div>
   `;
+
+  // If gear selector was already opened during progressive load, hydrate its list
+  if (isBikeOrRun && state.activityGearPanelOpen) {
+    renderActivityGearPickerList();
+  }
 
   // Initialize and render activity chat messages
   renderActivityChatMessages(act.activity_id, act);

@@ -17,6 +17,7 @@ from .config import AppConfig, load_config, HISTORICO_FILE, APP_DATA_DIR
 ACTIVITY_CACHE_DIR = APP_DATA_DIR / "cache" / "activities"
 ACTIVITY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 ACTIVITY_CACHE_SCHEMA_VERSION = 7
+GEAR_STORE_FILE = APP_DATA_DIR / "activity_gear_store.json"
 from .garmin_service import GarminService
 from .intervals_service import IntervalsService
 from .metrics import (
@@ -47,6 +48,8 @@ class DataManager:
         self._week_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
         self._pmc_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
         self._health_load_cache: Dict[int, Tuple[float, Dict[str, Any]]] = {}
+        self._gear_catalog_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+        self._activity_gear_ts: Dict[str, float] = {}
         self._cache_ttl: float = 300.0  # 5 minutes in-memory cache
 
     def clear_cache(self):
@@ -463,6 +466,223 @@ class DataManager:
             )
         return {}
 
+    # =========================================================================
+    # GARMIN CONNECT GEAR CATALOG & ACTIVITY GEAR PERSISTENCE
+    # =========================================================================
+    def _load_gear_store(self) -> Dict[str, Any]:
+        if GEAR_STORE_FILE.exists():
+            try:
+                with open(GEAR_STORE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        data.setdefault("activities", {})
+                        data.setdefault("catalog", [])
+                        return data
+            except Exception:
+                pass
+        return {"activities": {}, "catalog": []}
+
+    def _save_gear_store(self, store: Dict[str, Any]) -> None:
+        try:
+            GEAR_STORE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(GEAR_STORE_FILE, "w", encoding="utf-8") as f:
+                json.dump(store, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning(f"Could not save gear store: {e}")
+
+    def _resolve_garmin_activity_id(self, activity_id: str, act_obj: Optional[Dict[str, Any]] = None) -> Optional[str]:
+        """Resolves any activity_id (Garmin numeric ID or Intervals.icu 'i...' ID) to the numeric Garmin ID."""
+        aid = str(activity_id or "").strip()
+        if aid.isdigit():
+            return aid
+        if isinstance(act_obj, dict):
+            for key in ("garmin_activity_id", "external_id", "activity_id"):
+                val = str(act_obj.get(key) or "").strip()
+                if val.isdigit():
+                    return val
+        # Look up inside cached week views
+        for _, wdata in self._week_cache.values():
+            for day in wdata.get("days", []):
+                for item in day.get("completed", []):
+                    if str(item.get("activity_id")) == aid or str(item.get("icu_activity_id")) == aid:
+                        for key in ("activity_id", "external_id"):
+                            val = str(item.get(key) or "").strip()
+                            if val.isdigit():
+                                return val
+        # Fallback: query Intervals.icu activity metadata for external_id
+        if aid.startswith("i"):
+            try:
+                meta = self.intervals.get_activity_detail_by_id(aid)
+                if isinstance(meta, dict):
+                    ext = str(meta.get("external_id") or "").strip()
+                    if ext.isdigit():
+                        return ext
+            except Exception:
+                pass
+        return None
+
+    def get_gear_catalog(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
+        """Returns Pastor's Garmin Connect gear catalog (shoes & bikes with live accumulated km),
+        persisting a local copy in the application as fallback.
+        """
+        now = time.time()
+        if not force_refresh and self._gear_catalog_cache:
+            c_ts, c_items = self._gear_catalog_cache
+            if (now - c_ts) < 180.0 and c_items:
+                return c_items
+
+        try:
+            catalog = self.garmin.get_gear_catalog(include_retired=False)
+            if catalog:
+                self._gear_catalog_cache = (now, catalog)
+                store = self._load_gear_store()
+                store["catalog"] = catalog
+                store["catalog_updated_at"] = now
+                self._save_gear_store(store)
+                return catalog
+        except Exception as e:
+            logger.warning(f"Could not fetch live Garmin gear catalog: {e}")
+
+        store = self._load_gear_store()
+        return store.get("catalog") or []
+
+    def _attach_activity_gear(
+        self,
+        act_obj: Dict[str, Any],
+        activity_id: str,
+        force_live: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Attaches assigned Garmin Connect gear (with live accumulated km) to cycling/running activities,
+        synchronizing with the local app gear store.
+        """
+        sport = act_obj.get("sport_type", "")
+        if sport not in ("cycling", "running"):
+            act_obj["gear"] = []
+            return []
+
+        aid_str = str(activity_id)
+        now = time.time()
+        last_ts = self._activity_gear_ts.get(aid_str, 0.0)
+        if not force_live and "gear" in act_obj and isinstance(act_obj.get("gear"), list) and (now - last_ts) < 120.0:
+            return act_obj["gear"]
+
+        store = self._load_gear_store()
+        activities_map = store.get("activities") or {}
+        garmin_id = self._resolve_garmin_activity_id(aid_str, act_obj)
+        live_ok = False
+        assigned: List[Dict[str, Any]] = []
+
+        if garmin_id:
+            try:
+                assigned = self.garmin.get_activity_gear(garmin_id)
+                live_ok = True
+            except Exception as e:
+                logger.debug(f"Could not fetch live gear for {garmin_id}: {e}")
+
+        if live_ok:
+            act_obj["gear"] = assigned
+            self._activity_gear_ts[aid_str] = now
+            activities_map[aid_str] = assigned
+            if garmin_id and garmin_id != aid_str:
+                activities_map[garmin_id] = assigned
+            store["activities"] = activities_map
+            self._save_gear_store(store)
+            return assigned
+
+        # Offline fallback: use locally saved gear in the application store (refreshing km from cached catalog if possible)
+        saved = activities_map.get(aid_str) or (activities_map.get(garmin_id) if garmin_id else None)
+        if isinstance(saved, list):
+            cat_map = {g.get("uuid_clean"): g for g in (store.get("catalog") or []) if g.get("uuid_clean")}
+            refreshed = [cat_map.get(g.get("uuid_clean"), g) for g in saved if isinstance(g, dict)]
+            act_obj["gear"] = refreshed
+            return refreshed
+
+        act_obj.setdefault("gear", [])
+        return act_obj["gear"]
+
+    def update_activity_gear(self, activity_id: str, gear_uuids: List[str]) -> Dict[str, Any]:
+        """Assigns/updates gear for a cycling or running workout BOTH in Garmin Connect AND in the app cache/store."""
+        aid_str = str(activity_id)
+        cached_detail = self._activity_cache.get(aid_str)
+        cache_file = ACTIVITY_CACHE_DIR / f"{aid_str}.json"
+        if not cached_detail and cache_file.exists():
+            try:
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    cached_detail = json.load(f)
+            except Exception:
+                cached_detail = None
+
+        act_obj = (cached_detail or {}).get("activity") if isinstance(cached_detail, dict) else None
+        garmin_id = self._resolve_garmin_activity_id(aid_str, act_obj)
+
+        garmin_synced = False
+        assigned_gear: List[Dict[str, Any]] = []
+        catalog: List[Dict[str, Any]] = []
+        sync_error: Optional[str] = None
+
+        if garmin_id:
+            try:
+                res = self.garmin.set_activity_gear(garmin_id, gear_uuids)
+                assigned_gear = res.get("assigned_gear") or []
+                catalog = res.get("catalog") or []
+                garmin_synced = bool(res.get("garmin_synced"))
+            except Exception as e:
+                sync_error = str(e)
+                logger.warning(f"Garmin Connect gear sync failed for {garmin_id}: {e}")
+        else:
+            sync_error = "No se encontró el ID numérico de Garmin Connect para esta actividad"
+
+        # If Garmin sync couldn't complete, still save selection locally in the app from catalog
+        if not garmin_synced:
+            catalog = self.get_gear_catalog(force_refresh=False)
+            cat_map = {g["uuid_clean"]: g for g in catalog if g.get("uuid_clean")}
+            target_cleans = [str(u).strip().replace("-", "").lower() for u in (gear_uuids or []) if u]
+            assigned_gear = [cat_map[uc] for uc in target_cleans if uc in cat_map]
+
+        now = time.time()
+        # Persist to local app gear store
+        store = self._load_gear_store()
+        if catalog:
+            store["catalog"] = catalog
+            store["catalog_updated_at"] = now
+            self._gear_catalog_cache = (now, catalog)
+        store.setdefault("activities", {})[aid_str] = assigned_gear
+        if garmin_id and garmin_id != aid_str:
+            store["activities"][garmin_id] = assigned_gear
+        self._save_gear_store(store)
+        self._activity_gear_ts[aid_str] = now
+
+        # Update cached activity detail (memory & disk) AND refresh km on other cached activities
+        cat_by_clean = {g["uuid_clean"]: g for g in (catalog or store.get("catalog") or []) if g.get("uuid_clean")}
+        if isinstance(cached_detail, dict) and isinstance(cached_detail.get("activity"), dict):
+            cached_detail["activity"]["gear"] = assigned_gear
+            self._activity_cache[aid_str] = cached_detail
+            try:
+                with open(cache_file, "w", encoding="utf-8") as wf:
+                    json.dump(cached_detail, wf, ensure_ascii=False)
+            except Exception:
+                pass
+
+        for other_id, other_det in self._activity_cache.items():
+            if other_id == aid_str or not isinstance(other_det, dict):
+                continue
+            o_act = other_det.get("activity")
+            if isinstance(o_act, dict) and isinstance(o_act.get("gear"), list):
+                o_act["gear"] = [cat_by_clean.get(g.get("uuid_clean"), g) for g in o_act["gear"]]
+
+        if garmin_synced:
+            msg = "Equipo actualizado en Garmin Connect y guardado en la aplicación" if assigned_gear else "Equipo desvinculado en Garmin Connect y en la aplicación"
+        else:
+            msg = f"Guardado en la aplicación (sin sincronizar con Garmin Connect: {sync_error})"
+
+        return {
+            "status": "success",
+            "garmin_synced": garmin_synced,
+            "gear": assigned_gear,
+            "catalog": catalog or store.get("catalog") or [],
+            "message": msg,
+        }
+
     def _get_light_pmc_context(self) -> Dict[str, Any]:
         """Returns lightweight CTL/ATL/TSB/ACWR snapshot for AI workout evaluation without blocking."""
         try:
@@ -487,6 +707,9 @@ class DataManager:
         if not force_refresh_ai and act_id_str in self._activity_cache:
             cached = self._activity_cache[act_id_str]
             if cached.get("_cache_version") == ACTIVITY_CACHE_SCHEMA_VERSION:
+                act_in_mem = cached.get("activity")
+                if isinstance(act_in_mem, dict) and act_in_mem.get("sport_type") in ("cycling", "running"):
+                    self._attach_activity_gear(act_in_mem, act_id_str, force_live=False)
                 return cached
 
         # Check disk cache (upgrade cleanly if older schema, missing 1 Hz stream/season phase, or refresh requested)
@@ -518,6 +741,15 @@ class DataManager:
                     or (cached_splits and act_obj.get("sport_type") in ("cycling", "running") and not any(s.get("stream_enriched") for s in cached_splits))
                 )
                 if not needs_upgrade:
+                    if isinstance(act_obj, dict) and act_obj.get("sport_type") in ("cycling", "running"):
+                        prev_gear = act_obj.get("gear")
+                        new_gear = self._attach_activity_gear(act_obj, act_id_str, force_live=True)
+                        if new_gear != prev_gear:
+                            try:
+                                with open(cache_file, "w", encoding="utf-8") as wf:
+                                    json.dump(cached, wf, ensure_ascii=False)
+                            except Exception:
+                                pass
                     self._activity_cache[act_id_str] = cached
                     return cached
 
@@ -537,6 +769,7 @@ class DataManager:
 
                 # Upgrade cached record in-place with authoritative Intervals.icu NP/TSS/intervals/1Hz streams/season phase
                 self._enrich_activity_with_intervals(act_obj, fetch_intervals=True)
+                self._attach_activity_gear(act_obj, act_id_str, force_live=True)
                 disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
                 eff = self._compute_activity_efficiency(act_obj)
                 dec = calculate_decoupling_from_splits(act_obj.get("splits", []), act_obj.get("sport_type", "running"))
@@ -614,6 +847,7 @@ class DataManager:
             activity_data = self._build_fallback_activity_details(activity_id)
 
         self._enrich_activity_with_intervals(activity_data, fetch_intervals=True)
+        self._attach_activity_gear(activity_data, act_id_str, force_live=True)
         disciplines_thresholds = self.intervals.ensure_fresh_thresholds(max_age_seconds=300)
 
         sport = activity_data.get("sport_type", "running")

@@ -53,6 +53,10 @@ def warm_cache_on_startup():
             logger.info("Warming cache for week and PMC in background...")
             dm.get_week_view(0)
             dm.get_pmc_data(90)
+            try:
+                dm.get_gear_catalog()
+            except Exception:
+                pass
             logger.info("Cache warmed successfully.")
         except Exception as e:
             logger.warning(f"Error warming cache on startup: {e}")
@@ -94,6 +98,10 @@ class UpdatePlannedEventRequest(BaseModel):
     date: Optional[str] = None
     name: Optional[str] = None
     description: Optional[str] = None
+
+
+class UpdateActivityGearRequest(BaseModel):
+    gear_uuids: List[str] = []
 
 
 # --- API Routes ---
@@ -411,6 +419,29 @@ def chat_planned_workout(event_id: str, payload: ChatRequest):
         return {"reply": reply}
     except Exception as e:
         logger.error(f"Error in planned workout chat: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/gear")
+def get_gear_catalog(
+    refresh: bool = Query(False, description="Force fresh gear list fetch from Garmin Connect"),
+):
+    """Returns active Garmin Connect gear (shoes & bikes) with live accumulated km."""
+    try:
+        items = dm.get_gear_catalog(force_refresh=refresh)
+        return {"gear": items}
+    except Exception as e:
+        logger.error(f"Error fetching Garmin gear catalog: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/api/activity/{activity_id}/gear")
+def update_activity_gear(activity_id: str, payload: UpdateActivityGearRequest):
+    """Assigns or updates Garmin Connect gear (shoes/bike) for an activity and persists it in the app."""
+    try:
+        return dm.update_activity_gear(activity_id, payload.gear_uuids)
+    except Exception as e:
+        logger.error(f"Error updating gear for activity {activity_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

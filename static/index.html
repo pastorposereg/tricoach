@@ -474,10 +474,22 @@
   <!-- ========================================== -->
   <div id="activity-modal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
     <div class="relative w-full max-w-3xl max-h-[92vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-2xl text-slate-900">
-      <!-- Close button -->
-      <button id="btn-close-activity-modal" class="absolute top-4 right-4 p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-      </button>
+      <!-- Top-right action buttons: Gear selector (bike/run only) & Close (X) -->
+      <div class="absolute top-4 right-4 flex items-center gap-1.5 z-10">
+        <button id="btn-activity-gear" type="button" onclick="toggleActivityGearPanel()" title="Asignar equipo utilizado (Garmin Connect)"
+                class="hidden p-2 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-500 hover:text-[#0284c7] border border-transparent hover:border-sky-200 transition-colors">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 16.5c0-1.2.4-2.8 1.2-4.6l1.3-2.9c.3-.6 1-.8 1.5-.4 1 .9 2.3 1.4 3.6 1.2 1.3-.2 2.4-1 3.1-2.1.3-.5 1-.6 1.5-.2l3.8 3.2c1.4 1.1 3.2 1.7 4 2.5.4.4.5 1.1.3 1.8-.3 1.1-1.3 2-2.8 2.2-3.4.5-8.4.6-13.2.4-2.4-.1-4.3-.3-4.3-1.1Z"/>
+            <path d="M2.2 15.2c4.4.6 9.8.6 14.8.1 2.2-.2 4-.7 5.2-1.4"/>
+            <path d="M12.6 8.8l1.6-1.2"/>
+            <path d="M14.6 10.4l1.6-1.2"/>
+            <path d="M16.6 12l1.4-1"/>
+          </svg>
+        </button>
+        <button id="btn-close-activity-modal" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors" title="Cerrar">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
+      </div>
 
       <!-- Content Container -->
       <div id="activity-modal-content">
@@ -812,7 +824,7 @@
   </nav>
 
   <!-- Application Logic Scripts -->
-  <script src="/static/js/charts.js?v=24"></script>
-  <script src="/static/js/app.js?v=24"></script>
+  <script src="/static/js/charts.js?v=25"></script>
+  <script src="/static/js/app.js?v=25"></script>
 </body>
 </html>
