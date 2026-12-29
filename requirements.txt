@@ -1,6 +1,6 @@
 fastapi>=0.115.0
 uvicorn>=0.32.0
-garminconnect>=0.2.10
+garminconnect>=0.3.0
 requests>=2.32.0
 pydantic>=2.9.0
 platformdirs>=4.0.0

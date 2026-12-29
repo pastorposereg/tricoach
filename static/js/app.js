@@ -410,19 +410,30 @@ async function loadWeek(offset, forceRefresh = false) {
     }
   }
 
+  let wakeHintTimer = null;
   if (!showedCached && container) {
     container.innerHTML = `
       <div class="col-span-full py-16 flex flex-col items-center justify-center text-slate-400">
         <svg class="animate-spin h-8 w-8 text-[#0284c7] mb-3" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
-        <span class="text-sm">Cargando semana y actividades...</span>
+        <span class="text-sm" id="week-loading-text">Cargando semana y actividades...</span>
+        <span class="text-xs text-slate-400 mt-1 hidden" id="week-loading-hint">El servidor se está iniciando en Render, espera unos segundos...</span>
       </div>`;
+    wakeHintTimer = setTimeout(() => {
+      document.getElementById('week-loading-hint')?.classList.remove('hidden');
+    }, 3500);
   } else {
     setSyncSpinning(true);
   }
 
   try {
     const url = `/api/week?offset=${offset}` + (forceRefresh ? '&refresh=true' : '');
-    const res = await fetch(url);
+    let res = await fetch(url);
+    // Single graceful retry if Render Free container returns transient 502/503 while booting
+    if (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504)) {
+      await new Promise(r => setTimeout(r, 2500));
+      res = await fetch(url);
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     // Ignore stale responses if user already switched to another week
     if (state.weekOffset !== offset) return;
@@ -434,9 +445,10 @@ async function loadWeek(offset, forceRefresh = false) {
   } catch (err) {
     console.error('Error loading week:', err);
     if (!showedCached && container) {
-      container.innerHTML = `<div class="col-span-full py-8 text-center text-rose-400">Error al cargar la semana. Por favor recarga.</div>`;
+      container.innerHTML = `<div class="col-span-full py-8 text-center text-rose-500 text-sm">Error al cargar la semana. <button type="button" onclick="loadWeek(${offset}, true)" class="ml-1 underline font-semibold text-[#0284c7]">Reintentar</button></div>`;
     }
   } finally {
+    if (wakeHintTimer) clearTimeout(wakeHintTimer);
     if (showedCached) {
       setSyncSpinning(false);
     }
@@ -1264,6 +1276,7 @@ async function fetchGearCatalog(forceRefresh = false) {
   if (!res.ok) throw new Error('No se pudo cargar el equipo de Garmin Connect');
   const data = await res.json();
   state.gearCatalog = Array.isArray(data.gear) ? data.gear : [];
+  state.gearError = data.error || null;
   return state.gearCatalog;
 }
 
@@ -1353,7 +1366,13 @@ function renderActivityGearPickerList() {
   }
 
   if (filtered.length === 0) {
-    listEl.innerHTML = `<div class="text-xs text-slate-500 py-2">No se encontró equipo activo de este tipo en Garmin Connect.</div>`;
+    const errMsg = state.gearError
+      ? `<div class="text-xs text-rose-600 py-2 space-y-1">
+           <p class="font-semibold">${String(state.gearError).replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
+           <button type="button" onclick="closeActivityModal(); openSettingsModal();" class="underline text-[#0284c7] font-semibold">Abrir Ajustes para reconectar Garmin</button>
+         </div>`
+      : `<div class="text-xs text-slate-500 py-2">No se encontró equipo activo de este tipo en Garmin Connect.</div>`;
+    listEl.innerHTML = errMsg;
     return;
   }
 
@@ -4672,7 +4691,7 @@ function renderSeasonView(seasonKey) {
 
   if (subtitleEl) {
     subtitleEl.textContent = isCurrent 
-      ? 'Control fisiológico de la temporada actual por periodos (inicial vs base1).'
+      ? 'Control fisiológico de la temporada actual por periodos (inicial, base1, base2).'
       : 'Los 3 mejores valores registrados en Intervals.icu en Ciclismo y Carrera a pie.';
   }
 
@@ -4718,7 +4737,7 @@ function renderTestsSection(seasonKey) {
             ${(swim.rows || []).map(r => `
               <tr class="hover:bg-slate-50/80 transition-colors">
                 <td class="px-3.5 py-2.5 font-semibold">
-                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${r.periodo === 'inicial' ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-sky-100 text-[#0284c7] border border-sky-200'}">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${r.periodo === 'inicial' ? 'bg-amber-100 text-amber-800 border border-amber-200' : (r.periodo === 'base2' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-sky-100 text-[#0284c7] border border-sky-200')}">
                     ${r.periodo}
                   </span>
                 </td>
@@ -4763,7 +4782,7 @@ function renderTestsSection(seasonKey) {
             ${(bike.rows || []).map(r => `
               <tr class="hover:bg-slate-50/80 transition-colors">
                 <td class="px-3.5 py-2.5 font-semibold">
-                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${r.periodo === 'inicial' ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-sky-100 text-[#0284c7] border border-sky-200'}">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${r.periodo === 'inicial' ? 'bg-amber-100 text-amber-800 border border-amber-200' : (r.periodo === 'base2' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-sky-100 text-[#0284c7] border border-sky-200')}">
                     ${r.periodo || r.duracion || '-'}
                   </span>
                 </td>

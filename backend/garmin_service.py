@@ -6,6 +6,8 @@ fetches activities, lap splits, time in HR zones, and comprehensive daily wellne
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
 from pathlib import Path
@@ -16,68 +18,116 @@ from .config import AppConfig, load_config, save_config
 
 logger = logging.getLogger(__name__)
 
+# Process-wide lock & short backoff so parallel requests don't hammer Garmin when tokens expire
+_GARMIN_AUTH_LOCK = threading.Lock()
+_GARMIN_AUTH_FAILED_UNTIL: float = 0.0
+_GARMIN_AUTH_LAST_ERROR: str = ""
+
 
 class GarminService:
     def __init__(self, config: Optional[AppConfig] = None):
         self.config = config or load_config()
         self._client: Optional[Garmin] = None
 
+    @staticmethod
+    def get_last_auth_error() -> str:
+        return _GARMIN_AUTH_LAST_ERROR
+
+    @staticmethod
+    def clear_auth_backoff() -> None:
+        global _GARMIN_AUTH_FAILED_UNTIL, _GARMIN_AUTH_LAST_ERROR
+        _GARMIN_AUTH_FAILED_UNTIL = 0.0
+        _GARMIN_AUTH_LAST_ERROR = ""
+
     def get_client(self) -> Garmin:
+        global _GARMIN_AUTH_FAILED_UNTIL, _GARMIN_AUTH_LAST_ERROR
         if self._client is not None:
             return self._client
 
-        token_dir = Path(self.config.garmin_token_dir)
-        client = Garmin(
-            email=self.config.garmin_email or "",
-            password=self.config.garmin_password or "",
-            return_on_mfa=False,
-        )
-
-        # 1. Try to login with saved tokens (primary token_dir, or root fallback)
-        saved_token_dir = None
-        if token_dir.exists() and (token_dir / "garmin_tokens.json").exists():
-            saved_token_dir = token_dir
-        else:
-            root_dir = Path(__file__).resolve().parent.parent
-            if (root_dir / "garmin_tokens.json").exists():
-                saved_token_dir = root_dir
-
-        if saved_token_dir is not None:
-            try:
-                client.login(str(saved_token_dir))
-                self._client = client
-                self.config.garmin_connected = True
-                try:
-                    self.config.garmin_athlete_name = client.get_full_name()
-                except Exception:
-                    pass
-                save_config(self.config)
+        with _GARMIN_AUTH_LOCK:
+            if self._client is not None:
                 return self._client
-            except Exception as e:
-                logger.warning(f"Could not login with saved tokens: {e}")
 
-        # 2. Try email / password
-        if self.config.garmin_email and self.config.garmin_password:
-            try:
-                client.login()
-                token_dir.mkdir(parents=True, exist_ok=True)
-                client.client.dump(str(token_dir))
-                self._client = client
-                self.config.garmin_connected = True
+            now = time.time()
+            if now < _GARMIN_AUTH_FAILED_UNTIL and _GARMIN_AUTH_LAST_ERROR:
+                raise ConnectionError(_GARMIN_AUTH_LAST_ERROR)
+
+            token_dir = Path(self.config.garmin_token_dir)
+            client = Garmin(
+                email=self.config.garmin_email or "",
+                password=self.config.garmin_password or "",
+                return_on_mfa=False,
+            )
+
+            # 1. Try to login with saved tokens (primary token_dir, or root fallback)
+            saved_token_dir = None
+            if token_dir.exists() and (token_dir / "garmin_tokens.json").exists():
+                saved_token_dir = token_dir
+            else:
+                root_dir = Path(__file__).resolve().parent.parent
+                if (root_dir / "garmin_tokens.json").exists():
+                    saved_token_dir = root_dir
+
+            last_token_err = None
+            if saved_token_dir is not None:
                 try:
-                    self.config.garmin_athlete_name = client.get_full_name()
-                except Exception:
-                    pass
-                save_config(self.config)
-                return self._client
-            except Exception as e:
-                logger.error(f"Garmin login failed with email/password: {e}")
-                raise ConnectionError(f"Error al iniciar sesión en Garmin: {e}")
+                    client.login(str(saved_token_dir))
+                    # Persist any refreshed token state back to disk
+                    try:
+                        if hasattr(client, "client") and hasattr(client.client, "dump"):
+                            token_dir.mkdir(parents=True, exist_ok=True)
+                            client.client.dump(str(token_dir))
+                    except Exception:
+                        pass
+                    self._client = client
+                    self.config.garmin_connected = True
+                    _GARMIN_AUTH_FAILED_UNTIL = 0.0
+                    _GARMIN_AUTH_LAST_ERROR = ""
+                    try:
+                        self.config.garmin_athlete_name = client.get_full_name()
+                    except Exception:
+                        pass
+                    save_config(self.config)
+                    return self._client
+                except Exception as e:
+                    last_token_err = str(e)
+                    logger.warning(f"Could not login with saved tokens: {e}")
 
-        raise ConnectionError(
-            "No hay sesión activa de Garmin ni credenciales guardadas. "
-            "Introduce tus credenciales en Ajustes."
-        )
+            # 2. Try email / password
+            if self.config.garmin_email and self.config.garmin_password:
+                try:
+                    client.login()
+                    token_dir.mkdir(parents=True, exist_ok=True)
+                    if hasattr(client, "client") and hasattr(client.client, "dump"):
+                        client.client.dump(str(token_dir))
+                    self._client = client
+                    self.config.garmin_connected = True
+                    _GARMIN_AUTH_FAILED_UNTIL = 0.0
+                    _GARMIN_AUTH_LAST_ERROR = ""
+                    try:
+                        self.config.garmin_athlete_name = client.get_full_name()
+                    except Exception:
+                        pass
+                    save_config(self.config)
+                    return self._client
+                except Exception as e:
+                    logger.error(f"Garmin login failed with email/password: {e}")
+                    _GARMIN_AUTH_LAST_ERROR = f"Error al iniciar sesión en Garmin: {e}"
+                    _GARMIN_AUTH_FAILED_UNTIL = time.time() + 60.0
+                    raise ConnectionError(_GARMIN_AUTH_LAST_ERROR)
+
+            if last_token_err and ("401" in last_token_err or "token rejected" in last_token_err.lower()):
+                _GARMIN_AUTH_LAST_ERROR = (
+                    "La sesión de Garmin Connect ha caducado (HTTP 401). "
+                    "Vuelve a iniciar sesión en Ajustes o actualiza el token."
+                )
+            else:
+                _GARMIN_AUTH_LAST_ERROR = (
+                    "No hay sesión activa de Garmin ni credenciales guardadas. "
+                    "Introduce tus credenciales en Ajustes."
+                )
+            _GARMIN_AUTH_FAILED_UNTIL = time.time() + 60.0
+            raise ConnectionError(_GARMIN_AUTH_LAST_ERROR)
 
     def test_connection(self) -> Dict[str, Any]:
         """Test connection and return user profile details."""
@@ -99,9 +149,11 @@ class GarminService:
         client = Garmin(email=email, password=password, return_on_mfa=False)
         try:
             client.login()
-            client.client.dump(str(token_dir))
+            if hasattr(client, "client") and hasattr(client.client, "dump"):
+                client.client.dump(str(token_dir))
             self._client = client
             self.config.garmin_connected = True
+            self.clear_auth_backoff()
             try:
                 self.config.garmin_athlete_name = client.get_full_name()
             except Exception:
@@ -544,18 +596,64 @@ class GarminService:
         }
 
     def get_gear_catalog(self, include_retired: bool = False) -> List[Dict[str, Any]]:
-        """Fetches all gear (shoes, bikes, etc.) configured in Garmin Connect with live accumulated km."""
+        """Fetches all gear (shoes, bikes, etc.) configured in Garmin Connect with live accumulated km.
+        Uses v2 endpoint first and falls back to legacy v1 endpoint + gear stats if needed.
+        """
         client = self.get_client()
         statuses = ["ACTIVE", "RETIRED"] if include_retired else ["ACTIVE"]
+
+        # 1. Primary v2 endpoint (fast, includes distanceUsedMeters directly)
         try:
-            raw_list = client.get_gear_list(start=0, limit=100, gear_statuses=statuses)
-            if not isinstance(raw_list, list):
-                raw_list = []
-            items = [self._normalize_gear_item(g) for g in raw_list if isinstance(g, dict) and g.get("uuid")]
-            items.sort(key=lambda x: (0 if x["status"] == "ACTIVE" else 1, x["gear_type"], -x["distance_km"]))
+            if hasattr(client, "get_gear_list"):
+                raw_list = client.get_gear_list(start=0, limit=100, gear_statuses=statuses)
+                if isinstance(raw_list, list) and raw_list:
+                    items = [self._normalize_gear_item(g) for g in raw_list if isinstance(g, dict) and g.get("uuid")]
+                    if items:
+                        items.sort(key=lambda x: (0 if x["status"] == "ACTIVE" else 1, x["gear_type"], -x["distance_km"]))
+                        return items
+        except Exception as e:
+            logger.warning(f"Garmin v2 get_gear_list failed, trying v1 fallback: {e}")
+
+        # 2. Fallback to v1 endpoint (get_gear + parallel get_gear_stats)
+        try:
+            up = client.get_user_profile()
+            upn = None
+            if isinstance(up, dict):
+                upn = up.get("id") or up.get("profileId") or (up.get("userData") or {}).get("profileId")
+            if not upn:
+                return []
+
+            raw_v1 = client.get_gear(upn)
+            if not isinstance(raw_v1, list):
+                return []
+
+            items: List[Dict[str, Any]] = []
+            for g in raw_v1:
+                if not isinstance(g, dict) or not g.get("uuid"):
+                    continue
+                item = self._normalize_gear_item(g)
+                if not include_retired and item["status"] != "ACTIVE":
+                    continue
+                items.append(item)
+
+            def _fill_stats(it: Dict[str, Any]) -> Dict[str, Any]:
+                try:
+                    st = client.get_gear_stats(it["uuid_clean"])
+                    if isinstance(st, dict) and st.get("totalDistance") is not None:
+                        dist_m = float(st["totalDistance"])
+                        it["distance_meters"] = round(dist_m, 1)
+                        it["distance_km"] = round(dist_m / 1000.0, 1)
+                except Exception:
+                    pass
+                return it
+
+            if items:
+                with ThreadPoolExecutor(max_workers=min(6, len(items))) as pool:
+                    items = list(pool.map(_fill_stats, items))
+                items.sort(key=lambda x: (0 if x["status"] == "ACTIVE" else 1, x["gear_type"], -x["distance_km"]))
             return items
         except Exception as e:
-            logger.warning(f"Error fetching Garmin gear catalog: {e}")
+            logger.warning(f"Error fetching Garmin gear catalog (v1 fallback): {e}")
             return []
 
     def get_activity_gear(self, activity_id: str) -> List[Dict[str, Any]]:

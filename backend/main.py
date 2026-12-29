@@ -146,6 +146,12 @@ class UpdateActivityGearRequest(BaseModel):
 
 
 # --- API Routes ---
+@app.get("/health")
+def health_check() -> Dict[str, Any]:
+    """Ultra-lightweight health endpoint (<1ms, zero external calls) for Render & uptime keep-alive."""
+    return {"status": "ok"}
+
+
 @app.get("/api/status")
 def get_status() -> Dict[str, Any]:
     """Returns application status and connected integrations instantly (< 5ms),
@@ -470,10 +476,19 @@ def get_gear_catalog(
     """Returns active Garmin Connect gear (shoes & bikes) with live accumulated km."""
     try:
         items = dm.get_gear_catalog(force_refresh=refresh)
-        return {"gear": items}
+        auth_err = dm.garmin.get_last_auth_error() if not items else ""
+        return {
+            "gear": items,
+            "garmin_connected": bool(items or (dm.config.garmin_connected and not auth_err)),
+            "error": auth_err or None,
+        }
     except Exception as e:
         logger.error(f"Error fetching Garmin gear catalog: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return {
+            "gear": [],
+            "garmin_connected": False,
+            "error": str(e),
+        }
 
 
 @app.put("/api/activity/{activity_id}/gear")

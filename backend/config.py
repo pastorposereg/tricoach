@@ -59,9 +59,19 @@ class AppConfig(BaseModel):
     disciplines_thresholds: Optional[Dict[str, Any]] = None
 
 
+_ENV_TOKENS_APPLIED = False
+
+
 def _apply_env_overrides(cfg: AppConfig) -> AppConfig:
     """Overlays environment variables for seamless cloud deployment."""
     import base64
+    global _ENV_TOKENS_APPLIED
+
+    # Normalize Windows-specific token paths when running on Linux/macOS (e.g. Render)
+    if os.name != "nt" and cfg.garmin_token_dir and (
+        "\\" in cfg.garmin_token_dir or (len(cfg.garmin_token_dir) >= 2 and cfg.garmin_token_dir[1] == ":")
+    ):
+        cfg.garmin_token_dir = str(APP_DATA_DIR / "garth")
 
     env_email = os.environ.get("GARMIN_EMAIL")
     if env_email:
@@ -83,16 +93,17 @@ def _apply_env_overrides(cfg: AppConfig) -> AppConfig:
     if env_gemini:
         cfg.gemini_api_key = env_gemini.strip()
 
-    # Base64 Garmin tokens from environment
+    # Base64 Garmin tokens from environment (apply once per process so rotated runtime tokens aren't overwritten)
     env_tokens_b64 = os.environ.get("GARMIN_TOKENS_B64")
-    if env_tokens_b64:
+    if env_tokens_b64 and not _ENV_TOKENS_APPLIED:
         try:
             token_dir = Path(cfg.garmin_token_dir)
             token_dir.mkdir(parents=True, exist_ok=True)
             token_file = token_dir / "garmin_tokens.json"
-            decoded = base64.b64decode(env_tokens_b64).decode("utf-8")
+            decoded = base64.b64decode(env_tokens_b64.strip()).decode("utf-8")
             with open(token_file, "w", encoding="utf-8") as f:
                 f.write(decoded)
+            _ENV_TOKENS_APPLIED = True
             cfg.garmin_connected = True
         except Exception as e:
             print(f"Warning: could not decode GARMIN_TOKENS_B64: {e}")

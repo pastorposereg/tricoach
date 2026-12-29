@@ -1861,6 +1861,24 @@ class DataManager:
                                 "splits_100m": "1:27.37, 1:28.91",
                                 "fc_media": "108 bpm",
                                 "observaciones": "Test 200m Base 1 • 108 bpm vs 121 bpm inicial"
+                            },
+                            {
+                                "periodo": "base2",
+                                "fecha": "19/12/2026",
+                                "distancia": "400m",
+                                "tiempo_total": "5:58.43",
+                                "splits_100m": "1:26.31, 1:32.25, 1:31.25, 1:28.62",
+                                "fc_media": "112 bpm",
+                                "observaciones": "Test 400m Base 2 • Ritmo medio 1:29.6/100m • CSS: 1:31.1/100m"
+                            },
+                            {
+                                "periodo": "base2",
+                                "fecha": "19/12/2026",
+                                "distancia": "200m",
+                                "tiempo_total": "2:56.27",
+                                "splits_100m": "1:27.31, 1:28.96",
+                                "fc_media": "110 bpm",
+                                "observaciones": "Test 200m Base 2 • Ritmo medio 1:28.1/100m • CSS: 1:31.1/100m"
                             }
                         ]
                     },
@@ -1886,6 +1904,16 @@ class DataManager:
                                 "fc_max": "163 bpm",
                                 "wkg": "5.70 W/kg",
                                 "observaciones": "Test PAM 5' Base 1 • Menor FC (-5 bpm) a 424W"
+                            },
+                            {
+                                "periodo": "base2",
+                                "fecha": "17/12/2026",
+                                "tiempo": "5'00\"",
+                                "potencia_media": "399 W",
+                                "fc_media": "152 bpm",
+                                "fc_max": "160 bpm",
+                                "wkg": "5.38 W/kg",
+                                "observaciones": "Test PAM 5' Base 2 • NP 392 W • Máx 585 W (399.5 W en 1 Hz)"
                             }
                         ]
                     },
@@ -2022,6 +2050,25 @@ class DataManager:
             ],
             "competitions": {
                 "Temporada 2027 (Actual)": [
+                    {
+                        "nombre": "10k Lugo Monumental",
+                        "fecha": "20/12/2026",
+                        "modalidad": "Carrera a pie",
+                        "distancia": "10,10 km",
+                        "tiempo_total": "38:35",
+                        "tiempo_natacion": "-",
+                        "ritmo_natacion": "-",
+                        "tiempo_t1": "-",
+                        "tiempo_bici": "-",
+                        "potencia_media_bici": "-",
+                        "fcmedia_bici": "-",
+                        "fcmax_bici": "-",
+                        "tiempo_carrera": "38:35",
+                        "ritmo_carrera": "3:49 min/km",
+                        "fcmedia_carrera": "157 bpm",
+                        "fcmax_carrera": "164 bpm",
+                        "posicion": "60º General"
+                    },
                     {
                         "nombre": "5k Leyma",
                         "fecha": "15/11/2026",
