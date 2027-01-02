@@ -2051,6 +2051,25 @@ class DataManager:
             "competitions": {
                 "Temporada 2027 (Actual)": [
                     {
+                        "nombre": "San Silvestre Betanceira",
+                        "fecha": "31/12/2026",
+                        "modalidad": "Carrera a pie",
+                        "distancia": "4,81 km",
+                        "tiempo_total": "18:37",
+                        "tiempo_natacion": "-",
+                        "ritmo_natacion": "-",
+                        "tiempo_t1": "-",
+                        "tiempo_bici": "-",
+                        "potencia_media_bici": "-",
+                        "fcmedia_bici": "-",
+                        "fcmax_bici": "-",
+                        "tiempo_carrera": "18:37",
+                        "ritmo_carrera": "3:52 min/km",
+                        "fcmedia_carrera": "150 bpm",
+                        "fcmax_carrera": "160 bpm",
+                        "posicion": "-"
+                    },
+                    {
                         "nombre": "10k Lugo Monumental",
                         "fecha": "20/12/2026",
                         "modalidad": "Carrera a pie",
